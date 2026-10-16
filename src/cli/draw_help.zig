@@ -308,6 +308,166 @@ pub const pt2d_output_help =
     \\  (pt) -> (c) pt                      -- collapse all points to their centroid
 ;
 
+/// Help text for `zsat draw poly2d --help`
+pub const poly2d_help =
+    \\Polygons are an input format for `zsat draw`. A polygon is drawn as a
+    \\filled and/or stroked closed shape, optionally with a marker on every
+    \\vertex, using the polygon's style.
+    \\
+    \\Input shape:
+    \\  stdin delivers one or more data rows, separated by newlines.
+    \\  Each row is a comma-separated list of polygons enclosed in [...].
+    \\  Each polygon is a comma-separated list of point groups in {...}.
+    \\
+    \\  [[{(x1,y1)},{(x2,y2)},...]]         -- one polygon (one ring)
+    \\  [[pts1],[pts2],...]                  -- several polygons in one row
+    \\
+    \\  A point group may itself list several points, which are flattened into
+    \\  the ring in the order written:
+    \\  [[{(0,0),(1,0)},{(1,1)}]]            -- ring (0,0),(1,0),(1,1)
+    \\
+    \\  [[{(0,0)},{(1,0)},{(1,1)}]]          -- a triangle
+    \\  [[{(0,0)},{(1,0)},{(1,1)},{(0,1)}]]  -- a square
+    \\  [[ptsA],[ptsB]]                      -- two polygons, one style
+    \\
+    \\  The ring is always closed; repeating the first point at the end is
+    \\  allowed and harmless.
+    \\
+    \\Coordinate systems:
+    \\  xy     -- values are (x, y) in Cartesian space
+    \\  polar  -- values are (r, phi) where phi is an angle
+    \\
+    \\Every polygon in a row shares the same style. A style has three independent
+    \\aspects: `line` (outline), `fill` (interior) and `point` (vertex markers).
+    \\  See `zsat draw poly2d style --help` for the available attributes.
+    \\
+    \\Output:
+    \\  Use the identity output `(pt) -> pt` to draw the raw input polygons.
+    \\  Polygon rows are point-like, so they follow the point output rules.
+    \\  See `zsat draw poly2d output --help` for the available operations.
+    \\
+    \\Examples:
+    \\  printf '[[{(0,0)},{(1,0)},{(1,1)}]]' | zsat draw \\
+    \\    -s 'e0:{poly2d fill:[c:red]}' -o '(pt) -> pt'
+    \\  printf '[[{(0,0)},{(1,0)},{(1,1)},{(0,1)}]]' | zsat draw \\
+    \\    -s 'e0:{poly2d line:[c:black], fill:[c:grey, o:50], point:[s:8, c:blue]}' \\
+    \\    -o '(pt) -> pt'
+;
+
+/// Help text for `zsat draw poly2d style --help`
+pub const poly2d_style_help =
+    \\Style definition syntax:
+    \\  eN:{poly2d COORDINATE-SYSTEM ORIENTATION STEPS BLOCKS}
+    \\
+    \\  eN     -- style key (e0, e1, ...) used for referencing in --datum
+    \\  {...}  -- style body; all fields are optional and inherit from defaults
+    \\
+    \\Saved definitions from ~/.config/zsat/zsat.conf:
+    \\  NS::NAME      -- use a single saved definition, e.g. sleek::e0
+    \\  use NS        -- import every definition of NS, usable as e0, a0, ...
+    \\  use NS as P   -- import every definition of NS under the prefix P
+    \\
+    \\Storing a definition back with --save NS::KEY:
+    \\  zsat draw --save myns::e1 --styles 'e1:{poly2d fill:[c:red]}'
+    \\  See `zsat draw pt2d style --help` for the full rules of --save,
+    \\  --overwrite and inheritance; they are the same for polygons.
+    \\
+    \\TYPE:
+    \\  poly2d  -- input is parsed as 2D polygons and drawn as filled/stroked
+    \\             closed shapes with optional vertex markers
+    \\
+    \\COORDINATE SYSTEM (default: xy):
+    \\  xy     -- values are (x, y) Cartesian coordinates
+    \\  polar  -- values are (r, phi) where phi is an angle
+    \\
+    \\BLOCKS (comma-separated, each optional):
+    \\  line:[...]  -- the outline (stroke). Omit the block, or write line:none,
+    \\                 to draw no outline.
+    \\  fill:[...]  -- the interior. Fill is ON by default; write fill:none
+    \\                 (or o:0) to draw no interior.
+    \\  point:[...] -- a marker on every vertex. Off by default; write the
+    \\                 block to turn the markers on, or point:none to turn
+    \\                 markers off while keeping their shape/size.
+    \\
+    \\LINE attributes inside line:[...] (same as vec2d):
+    \\  l:N      -- outline width in output pixels (default: 10)
+    \\  c:NAME   -- outline color, any CSS color name (default: black)
+    \\  o:N      -- outline opacity, 0..100 (default: 100)
+    \\  e:MODE   -- line cap: butt | round | square (default: butt)
+    \\  j:MODE   -- line join: miter | round | bevel (default: miter)
+    \\  d:PATTERN-- dash pattern, e.g. d:[2, 3] 5 (default: none)
+    \\
+    \\FILL attributes inside fill:[...]:
+    \\  c:NAME   -- fill color, any CSS color name (default: grey)
+    \\  o:N      -- fill opacity, 0..100 (default: 75)
+    \\
+    \\POINT attributes inside point:[...] (same as pt2d):
+    \\  sh:MODE  -- marker shape: circle | square (default: circle)
+    \\  s:N      -- marker size in pixels; diameter for circles,
+    \\              side length for squares (default: 10)
+    \\  c:NAME   -- marker color (default: the outline color)
+    \\  o:N      -- marker opacity, 0..100 (default: the outline opacity)
+    \\
+    \\DEFAULTS:
+    \\  outline: black, 10 px, opacity 100
+    \\  fill:    grey, opacity 75
+    \\  point:   none (markers off)
+    \\
+    \\Examples:
+    \\  e0:{poly2d}                                  -- grey filled, black outline
+    \\  e0:{poly2d fill:[c:red, o:50]}
+    \\  e0:{poly2d line:none, fill:[c:blue]}         -- filled, no outline
+    \\  e0:{poly2d fill:none, line:[c:black], point:[sh:square, s:8, c:blue]}
+    \\  e0:{poly2d polar fill:[c:green], point:[sh:circle, s:5]}
+;
+
+/// Help text for `zsat draw poly2d output --help`
+pub const poly2d_output_help =
+    \\The --outputs expression defines how each polygon row is transformed and
+    \\anchored. Polygon rows are point-like: every ring vertex is treated as a
+    \\point, so the point output rules apply, applied to all vertices at once.
+    \\
+    \\Syntax:
+    \\  (pt0, pt1, ...) -> (EXPR0, EXPR1, ...)
+    \\
+    \\Each EXPR is a composition of operations applied right-to-left:
+    \\  (op3 & op2 & op1) pt   means   op3( op2( op1( pt ) ) )
+    \\
+    \\Available operations for polygons:
+    \\
+    \\  anchor POINT      -- move the polygon so its centroid lands on POINT
+    \\  rotate ANGLE around POINT  -- rotate counter-clockwise by ANGLE degrees
+    \\  mirror (LINE)     -- reflect the polygon across LINE
+    \\  center            -- replace the polygon with its centroid
+    \\
+    \\Operations that do NOT make sense for polygons and are rejected:
+    \\  scale SX,SY       -- a point carries no magnitude to scale
+    \\  orthogonal TARGET -- a point carries no direction for an orthogonal component
+    \\  project TARGET    -- a polygon has no single direction to project
+    \\
+    \\Shorthand forms:
+    \\  a   -- anchor
+    \\  r   -- rotate
+    \\  m   -- mirror
+    \\  c   -- center
+    \\  s/sh-- shift (translate)
+    \\
+    \\ANGLE syntax:
+    \\  90        -- 90 degrees
+    \\  -45       -- negative 45 degrees (clockwise)
+    \\  1r4p      -- pi/4  = 45 degrees
+    \\  p         -- pi    = 180 degrees
+    \\
+    \\POINT syntax:  see `zsat draw point --help`
+    \\LINE syntax:   see `zsat draw line --help`
+    \\
+    \\Examples:
+    \\  (pt) -> pt                          -- draw raw input polygons
+    \\  (pt) -> (a {(0,0)}) pt              -- shift so the centroid lands on (0,0)
+    \\  (pt) -> (r [90 a (0% self)] & a {(0,0)}) pt  -- rotate 90 degrees
+    \\  (pt) -> (m (y=x) & a {(0,0)}) pt    -- mirror across y=x
+;
+
 /// Help text for `zsat draw point --help`
 pub const point_help =
     \\Points are used inside transformations (rotate, anchor, scale) to specify

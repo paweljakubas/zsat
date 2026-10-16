@@ -70,6 +70,17 @@ pub fn build(b: *std.Build) void {
     });
     pt2d_mod.addImport("z2d", z2d_dep.module("z2d"));
 
+    const polygon2d_mod = b.createModule(.{
+        .root_source_file = b.path("src/cli/plot/polygon2d.zig"),
+    });
+    polygon2d_mod.addImport("z2d", z2d_dep.module("z2d"));
+    polygon2d_mod.addImport("pt2d", pt2d_mod);
+
+    const colors_mod = b.createModule(.{
+        .root_source_file = b.path("src/cli/plot/colors.zig"),
+    });
+    polygon2d_mod.addImport("colors", colors_mod);
+
     {
         const git_argv = [_][]const u8{ "git", "rev-parse", "--short", "HEAD" };
         const commit_hash = b.run(&git_argv);
@@ -112,6 +123,8 @@ pub fn build(b: *std.Build) void {
         }));
         plot_mod.addImport("styles", styles_mod);
         plot_mod.addImport("pt2d", pt2d_mod);
+        plot_mod.addImport("polygon2d", polygon2d_mod);
+        plot_mod.addImport("colors", colors_mod);
         exe.root_module.addImport("plot", plot_mod);
 
         const install_artifact = b.addInstallArtifact(exe, .{});
@@ -235,6 +248,8 @@ pub fn build(b: *std.Build) void {
             }));
             plot_test_mod.addImport("draw_styles", styles_mod);
             plot_test_mod.addImport("pt2d", pt2d_mod);
+            plot_test_mod.addImport("polygon2d", polygon2d_mod);
+            plot_test_mod.addImport("colors", colors_mod);
             const plot_unit_tests = b.addTest(.{
                 .root_module = plot_test_mod,
             });
@@ -249,6 +264,24 @@ pub fn build(b: *std.Build) void {
 
             const run_plot_tests = b.addRunArtifact(plot_unit_tests);
             test_step.dependOn(&run_plot_tests.step);
+        }
+
+        // Test the polygon2d renderer in its own module (it is only referenced
+        // as a module import by plot.zig, so its tests are not collected there).
+        {
+            const poly_test_mod = b.createModule(.{
+                .root_source_file = b.path("src/cli/plot/polygon2d.zig"),
+                .optimize = optimize,
+                .target = target,
+            });
+            poly_test_mod.addImport("z2d", z2d_dep.module("z2d"));
+            poly_test_mod.addImport("pt2d", pt2d_mod);
+            poly_test_mod.addImport("colors", colors_mod);
+            const poly_tests = b.addTest(.{
+                .root_module = poly_test_mod,
+            });
+            const run_poly_tests = b.addRunArtifact(poly_tests);
+            test_step.dependOn(&run_poly_tests.step);
         }
     }
 

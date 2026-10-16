@@ -3300,6 +3300,7 @@ fn collectVectors(allocator: std.mem.Allocator, inp: inputs.Inputs, idx: usize, 
                 .vector => count += 1,
                 .vectors => |vs| count += vs.len,
                 .point => {},
+                .polygon => {},
             }
         }
     }
@@ -3338,6 +3339,7 @@ fn collectVectors(allocator: std.mem.Allocator, inp: inputs.Inputs, idx: usize, 
                     }
                 },
                 .point => {},
+                .polygon => {},
             }
         }
     }
@@ -3354,6 +3356,9 @@ fn collectBasePolyline(allocator: std.mem.Allocator, inp: inputs.Inputs, idx: us
         for (inp.input[idx].row) |elem| {
             switch (elem) {
                 .point => |p| try points.append(allocator, p),
+                .polygon => |rings| for (rings) |ring| {
+                    for (ring) |p| try points.append(allocator, p);
+                },
                 else => {},
             }
         }
@@ -3454,6 +3459,31 @@ test "collectBasePolyline" {
     try testing.expectEqual(@as(f32, 0.0), base2[0].y);
     try testing.expectEqual(@as(f32, 1.0), base2[1].x);
     try testing.expectEqual(@as(f32, 2.0), base2[1].y);
+
+    // Polygon rows flatten every ring vertex into the base polyline, in order.
+    const ring_a = &[2]inputs.Point{
+        .{ .x = 1.0, .y = 1.0 },
+        .{ .x = 2.0, .y = 1.0 },
+    };
+    const ring_b = &[1]inputs.Point{
+        .{ .x = 5.0, .y = 5.0 },
+    };
+    const poly_row = inputs.InputElementRow{ .row = &[1]inputs.InputElement{
+        inputs.InputElement{ .polygon = &[2][]const inputs.Point{ ring_a, ring_b } },
+    } };
+    const poly_inp = inputs.Inputs{ .input = &[1]inputs.InputElementRow{poly_row} };
+    const pv = try collectVectors(a, poly_inp, 0, .xy, .fixed);
+    defer a.free(pv);
+    try testing.expectEqual(@as(usize, 0), pv.len);
+    const poly_base = try collectBasePolyline(a, poly_inp, 0, pv);
+    defer a.free(poly_base);
+    try testing.expectEqual(@as(usize, 3), poly_base.len);
+    try testing.expectEqual(@as(f32, 1.0), poly_base[0].x);
+    try testing.expectEqual(@as(f32, 1.0), poly_base[0].y);
+    try testing.expectEqual(@as(f32, 2.0), poly_base[1].x);
+    try testing.expectEqual(@as(f32, 1.0), poly_base[1].y);
+    try testing.expectEqual(@as(f32, 5.0), poly_base[2].x);
+    try testing.expectEqual(@as(f32, 5.0), poly_base[2].y);
 }
 
 /// Counts explicit point anchors in a composition and returns them in reverse order.
@@ -3587,6 +3617,7 @@ fn sumInputVectors(inp: inputs.Inputs, idx: usize, coordinate_type: CoordinateTy
                     }
                 },
                 .point => {},
+                .polygon => {},
             }
         }
     }
@@ -4531,6 +4562,7 @@ fn resolveElementToLine(
                     }
                 },
                 .point => {},
+                .polygon => {},
             }
         }
         e = inputs.Point{ .x = b.x + sum_x, .y = b.y + sum_y };
@@ -4550,10 +4582,26 @@ fn isPointRow(inp: inputs.Inputs, idx: usize) bool {
     for (inp.input[idx].row) |elem| {
         switch (elem) {
             .point => return true,
+            .polygon => return true,
             else => {},
         }
     }
     return false;
+}
+
+test "isPointRow treats polygon rows as point rows" {
+    const ring = &[1]inputs.Point{.{ .x = 0.0, .y = 0.0 }};
+    const poly_row = inputs.InputElementRow{ .row = &[1]inputs.InputElement{
+        inputs.InputElement{ .polygon = &[1][]const inputs.Point{ring} },
+    } };
+    const vec_row = inputs.InputElementRow{ .row = &[1]inputs.InputElement{
+        inputs.InputElement{ .vector = .{ .x = 1.0, .y = 1.0 } },
+    } };
+    const inp = inputs.Inputs{ .input = &[2]inputs.InputElementRow{ poly_row, vec_row } };
+
+    try testing.expect(isPointRow(inp, 0));
+    try testing.expect(!isPointRow(inp, 1));
+    try testing.expect(!isPointRow(inp, 2));
 }
 
 /// Computes the "center" point of a polyline.
@@ -5849,6 +5897,7 @@ fn getExplicitPoint(inp: inputs.Inputs, outputs: OutputsValidated, ref: ElementR
                 }
             },
             .point => {},
+            .polygon => {},
         }
     }
 
@@ -5960,6 +6009,7 @@ fn getTransformedExplicitPoint(
                     }
                 },
                 .point => {},
+                .polygon => {},
             }
         }
     }

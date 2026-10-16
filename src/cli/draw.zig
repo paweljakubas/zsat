@@ -826,6 +826,28 @@ pub fn register(init_opts: zli.InitOptions) !*zli.Command {
     try pt2d_cmd.addCommand(pt2d_output_cmd);
     try cmd.addCommand(pt2d_cmd);
 
+    const poly2d_cmd = try zli.Command.init(init_opts, .{
+        .name = "poly2d",
+        .description = "2D polygon data format: input shape, fill, outline, and vertex markers",
+        .help = draw_help.poly2d_help,
+    }, draw_help.printHelpExec);
+
+    const poly2d_style_cmd = try zli.Command.init(init_opts, .{
+        .name = "style",
+        .description = "Polygon style attributes: line, fill, point blocks",
+        .help = draw_help.poly2d_style_help,
+    }, draw_help.printHelpExec);
+
+    const poly2d_output_cmd = try zli.Command.init(init_opts, .{
+        .name = "output",
+        .description = "Output transformations: anchor, rotate, scale, mirror, center",
+        .help = draw_help.poly2d_output_help,
+    }, draw_help.printHelpExec);
+
+    try poly2d_cmd.addCommand(poly2d_style_cmd);
+    try poly2d_cmd.addCommand(poly2d_output_cmd);
+    try cmd.addCommand(poly2d_cmd);
+
     const point_cmd = try zli.Command.init(init_opts, .{
         .name = "point",
         .description = "How to define points: explicit coordinates or references",
@@ -879,10 +901,16 @@ pub fn register(init_opts: zli.InitOptions) !*zli.Command {
 }
 
 /// The kind of style a data row can be rendered with: a row carrying any vector
-/// is a vec2d row, a row made of points only is a pt2d one.
+/// is a vec2d row, a row carrying a polygon is a poly2d one, otherwise it is a
+/// pt2d row.
 fn rowStyleType(row: Inputs.InputElementRow) Styles.StyleType {
     for (row.row) |element| switch (element) {
+        .polygon => return .poly2d,
+        else => {},
+    };
+    for (row.row) |element| switch (element) {
         .point => {},
+        .polygon => {},
         .vector, .vectors => return .vec2d,
     };
     return .pt2d;
@@ -1126,7 +1154,7 @@ fn parse(ctx: zli.CommandContext, alloc: std.mem.Allocator, environ: std.process
     if (!outputs_given) {
         var all_points = inputs.input.len > 0;
         for (0..inputs.input.len) |row_idx| {
-            if (!isPt2dRow(styles, datumValidated.mappings, row_idx)) all_points = false;
+            if (!isPointLikeRow(styles, datumValidated.mappings, row_idx)) all_points = false;
         }
         if (all_points) effective_output_str = config.default_outputs_for(true);
     }
@@ -1213,16 +1241,16 @@ fn parse(ctx: zli.CommandContext, alloc: std.mem.Allocator, environ: std.process
     // including when they occur inside a composite (hook/train) tine.
     for (0..inputs.input.len) |row_idx| {
         if (row_idx >= outputsValidated.transformationPairs.len) continue;
-        const is_pt2d = isPt2dRow(styles, datumValidated.mappings, row_idx);
+        const is_point_like = isPointLikeRow(styles, datumValidated.mappings, row_idx);
         const pair = outputsValidated.transformationPairs[row_idx];
         if (pair.composite) |c| {
-            if (Outputs.compositeRejectsPointOps(c, is_pt2d)) return error.PointScaleNotSupported;
+            if (Outputs.compositeRejectsPointOps(c, is_point_like)) return error.PointScaleNotSupported;
             continue;
         }
         for (pair.operation.ops) |op| {
             switch (op) {
-                .scale => if (is_pt2d) return error.PointScaleNotSupported,
-                .orthogonal => if (is_pt2d) return error.PointOrthogonalNotSupported,
+                .scale => if (is_point_like) return error.PointScaleNotSupported,
+                .orthogonal => if (is_point_like) return error.PointOrthogonalNotSupported,
                 else => {},
             }
         }
@@ -1399,7 +1427,7 @@ fn styleIndexForRow(mappings: []const Datum.DataElementMapping, row_idx: usize) 
     return style_idx;
 }
 
-fn isPt2dRow(styles: []const Styles.Style, mappings: []const Datum.DataElementMapping, row_idx: usize) bool {
+fn isPointLikeRow(styles: []const Styles.Style, mappings: []const Datum.DataElementMapping, row_idx: usize) bool {
     var style_idx: ?usize = null;
     for (mappings) |mapping| {
         if (mapping.from == row_idx) {
@@ -1409,7 +1437,7 @@ fn isPt2dRow(styles: []const Styles.Style, mappings: []const Datum.DataElementMa
     }
     const idx = style_idx orelse return false;
     if (idx >= styles.len) return false;
-    return styles[idx].styleValue.styleType == .pt2d;
+    return styles[idx].styleValue.styleType == .pt2d or styles[idx].styleValue.styleType == .poly2d;
 }
 
 fn checkTerminalSupportsKitty(environ: std.process.Environ) bool {

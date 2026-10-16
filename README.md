@@ -74,6 +74,7 @@ Available commands:
   line              How to define lines for the mirror transformation
   objects           Overview of objects and concepts you can explore
   point             How to define points: explicit coordinates or references
+  poly2d            2D polygon data format: input shape, fill, outline, and vertex markers
   pt2d              2D point data format: input shape, markers, and style attributes
   vec2d             2D vector data format and concepts
 
@@ -129,7 +130,7 @@ Tip: Use `echo -e` instead of `echo` to ensure newlines are properly interpreted
 | Version | Planned Features |
 | --- | --- |
 | 0.2.0 | ✅ Done vector, line, persistance, text, axis, border, background, one-arg parameter combinators (hook, train), compose, power |
-| 0.3.0 | polygons |
+| 0.3.0 | ✅ Done polygons |
 | 0.4.0 | curves |
 | 0.5.0 | multi-styles for `all` |
 | 0.6.0 | animations |

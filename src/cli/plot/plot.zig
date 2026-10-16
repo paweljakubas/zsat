@@ -3,7 +3,9 @@ const testing = std.testing;
 const z2d = @import("z2d");
 const inputs = @import("plot_types");
 const pt2d = @import("pt2d");
+const polygon2d = @import("polygon2d");
 const text_metrics = @import("text_metrics.zig");
+const colorNameToRGB = @import("colors").colorNameToRGB;
 
 const Vector = inputs.Vector;
 const InputElement = inputs.InputElement;
@@ -159,7 +161,7 @@ fn countVectors(row: anytype) usize {
         switch (elem) {
             .vector => count += 1,
             .vectors => |vs| count += vs.len,
-            .point => {},
+            else => {},
         }
     }
     return count;
@@ -184,7 +186,7 @@ fn isBeginEndPairs(ops: anytype, input_data: anytype, row_idx: usize) bool {
                     sum_y += v.y;
                 }
             },
-            .point => {},
+            else => {},
         }
     }
     for (0..ops.len / 2) |i| {
@@ -263,7 +265,7 @@ fn updateBounds(px: f32, py: f32, minX: *f32, maxX: *f32, minY: *f32, maxY: *f32
 
 test "walkInputRowBounds" {
     const TestVec = struct { x: f32, y: f32 };
-    const TestElem = union(enum) { point: TestVec, vector: TestVec, vectors: []const TestVec };
+    const TestElem = union(enum) { point: TestVec, vector: TestVec, vectors: []const TestVec, polygon: []const []const TestVec };
     const TestRow = struct { row: []const TestElem };
     const TestInputs = struct { input: []const TestRow };
 
@@ -298,7 +300,7 @@ test "walkInputRowBounds" {
 
 test "walkInputRowBounds polar cumulative" {
     const Vec = struct { x: f32, y: f32 };
-    const TestElem = union(enum) { point: Vec, vector: Vec, vectors: []const Vec };
+    const TestElem = union(enum) { point: Vec, vector: Vec, vectors: []const Vec, polygon: []const []const Vec };
     const TestRow = struct { row: []const TestElem };
     const TestInputs = struct { input: []const TestRow };
 
@@ -378,6 +380,18 @@ fn walkInputRowBounds(start_x: f32, start_y: f32, input_data: anytype, row_idx: 
                     updateBounds(p.x, p.y, minX, maxX, minY, maxY, initialized);
                 }
             },
+            .polygon => |rings| {
+                for (rings) |ring| {
+                    for (ring) |p| {
+                        if (coordinate_type == .polar) {
+                            const angle_rad = p.y * pi / 180.0;
+                            updateBounds(p.x * @cos(angle_rad), p.x * @sin(angle_rad), minX, maxX, minY, maxY, initialized);
+                        } else {
+                            updateBounds(p.x, p.y, minX, maxX, minY, maxY, initialized);
+                        }
+                    }
+                }
+            },
         }
     }
 }
@@ -391,7 +405,7 @@ test "computeBounds" {
     const TestPair = struct { operation: TestOps };
 
     const TestVec = struct { x: f32, y: f32 };
-    const TestElem = union(enum) { point: TestVec, vector: TestVec, vectors: []const TestVec };
+    const TestElem = union(enum) { point: TestVec, vector: TestVec, vectors: []const TestVec, polygon: []const []const TestVec };
     const TestRow = struct { row: []const TestElem };
     const TestInputs = struct { input: []const TestRow };
     const TestMapping = struct { from: usize, to: usize };
@@ -481,7 +495,7 @@ test "computeBounds" {
     const TestPointShape = struct { value: enum { circle, square } };
     const TestPointSize = struct { value: u16 };
     const TestAttrs = struct { pointShape: ?TestPointShape, pointSize: ?TestPointSize };
-    const TestStyleValue = struct { styleType: enum { vec2d, pt2d }, attributes: ?TestAttrs };
+    const TestStyleValue = struct { styleType: enum { vec2d, pt2d, poly2d }, attributes: ?TestAttrs };
     const TestStyle = struct { styleValue: TestStyleValue };
     const p_styles = [_]TestStyle{
         .{ .styleValue = .{ .styleType = .pt2d, .attributes = .{ .pointShape = .{ .value = .circle }, .pointSize = .{ .value = 10 } } } },
@@ -508,6 +522,29 @@ test "computeBounds" {
     try testing.expectApproxEqAbs(@as(f32, 4.9810), r8.x[1], 0.001);
     try testing.expectApproxEqAbs(@as(f32, 0.4358), r8.y[0], 0.001);
     try testing.expectApproxEqAbs(@as(f32, 1.4142), r8.y[1], 0.001);
+
+    // Poly2d: every ring vertex contributes its bounds, plus any explicit-point
+    // anchor ops (mirroring the pt2d case).
+    const poly_styles = [_]TestStyle{
+        .{ .styleValue = .{ .styleType = .poly2d, .attributes = null } },
+    };
+    const poly_ring_a = &[3]TestVec{
+        .{ .x = 0.0, .y = 0.0 },
+        .{ .x = 4.0, .y = -2.0 },
+        .{ .x = 1.0, .y = 6.0 },
+    };
+    const poly_ring_b = &[2]TestVec{
+        .{ .x = -3.0, .y = 1.0 },
+        .{ .x = 2.0, .y = 2.0 },
+    };
+    const poly_row = TestRow{ .row = &[1]TestElem{.{ .polygon = &[2][]const TestVec{ poly_ring_a, poly_ring_b } }} };
+    const poly_inputs = TestInputs{ .input = &[1]TestRow{poly_row} };
+    const r9 = computeBounds(&poly_styles, &outputs_single, &poly_inputs, &[1]enum { coord, origin, fixed }{.fixed}, &[1]CoordinateType{.xy}, &p_mappings);
+    // ring vertices span x in [-3,4], y in [-2,6], plus the anchor op (5,5)
+    try testing.expectEqual(@as(f32, -3.0), r9.x[0]);
+    try testing.expectEqual(@as(f32, 5.0), r9.x[1]);
+    try testing.expectEqual(@as(f32, -2.0), r9.y[0]);
+    try testing.expectEqual(@as(f32, 6.0), r9.y[1]);
 }
 
 /// Finds the style index for a given input row via datum mappings. Rows without
@@ -582,6 +619,27 @@ fn computeBounds(styles: anytype, outputs: anytype, input_data: anytype, coord_o
         const orientation = if (row_idx < coord_orientations.len) coord_orientations[row_idx] else .fixed;
         if (row_idx >= coord_types.len) continue;
         const coord_type = coord_types[row_idx];
+
+        // Polygon rows are point-like: every ring vertex contributes to bounds,
+        // including post-transform anchor positions (so transformed polygons are
+        // not clipped off-pane).
+        if (polygon2d.isPoly2dStyle(styles, mappings, row_idx)) {
+            walkInputRowBounds(0.0, 0.0, input_data, row_idx, &minX, &maxX, &minY, &maxY, &boundsInitialized, coord_type);
+            if (row_idx < outputs.transformationPairs.len) {
+                for (outputs.transformationPairs[row_idx].operation.ops) |op| {
+                    if (op == .anchor and op.anchor.point == .point) {
+                        const p = op.anchor.point.point;
+                        if (coord_type == .polar) {
+                            const angle_rad = p.y * pi / 180.0;
+                            updateBounds(p.x * @cos(angle_rad), p.x * @sin(angle_rad), &minX, &maxX, &minY, &maxY, &boundsInitialized);
+                        } else {
+                            updateBounds(p.x, p.y, &minX, &maxX, &minY, &maxY, &boundsInitialized);
+                        }
+                    }
+                }
+            }
+            continue;
+        }
 
         if (ops.len >= 2 and orientation == .coord) {
             for (ops) |op| {
@@ -850,6 +908,9 @@ fn drawPolylineFromAnchor(context: *z2d.Context, start_x: f64, start_y: f64, inp
                 try context.lineTo(plot_px, plot_py);
                 try context.stroke();
             },
+            // poly2d rows are dispatched to the polygon renderer instead of
+            // this vector/point polyline path.
+            .polygon => {},
         }
     }
 }
@@ -1653,6 +1714,17 @@ pub fn plot_via_z2d(io: std.Io, parsed_data: anytype, output_path: ?[]const u8) 
             context.setLineJoinMode(style.join_mode);
 
             if (row_idx < coord_types.len) {
+                var row_arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+                defer row_arena.deinit();
+                if (polygon2d.resolvePolygon2d(row_arena.allocator(), parsed_data.styles, parsed_data.datum.mappings, row_idx, input_data)) |pg| {
+                    var rings = pg.rings;
+                    if (row_idx < outputs.transformationPairs.len) {
+                        rings = polygon2d.rebuildRings(row_arena.allocator(), outputs.transformationPairs[row_idx].operation.ops, pg.rings) orelse pg.rings;
+                    }
+                    const stroke = polygon2d.Stroke{ .width = style.width, .r = style.r, .g = style.g, .b = style.b, .a = style.a };
+                    try polygon2d.drawPolygon2d(&context, rings, origin_x, origin_y, x_scale, y_scale, min_y, max_y, coord_types[row_idx], stroke, pg.fill, pg.point, pixel_scale);
+                    continue;
+                }
                 if (pt2d.resolvePointStyle(parsed_data.styles, parsed_data.datum.mappings, row_idx)) |ps| {
                     const marker_size: u16 = @intFromFloat(@as(f64, @floatFromInt(ps.size)) * pixel_scale);
                     var has_anchor_points = false;
@@ -1944,165 +2016,3 @@ test "colorNameToRGB" {
     try testing.expectEqual(@as(u8, 80), (colorNameToRGB(@as(TestColor, .coral))).b);
 }
 
-/// Converts a CSS named color to its (r, g, b) components.
-///
-/// Accepts any enum type whose variants match standard CSS color names.
-/// Used by resolveStyle to convert parsed color names to pixel values.
-///
-/// Example:
-/// ```
-/// const rgb = colorNameToRGB(common.ColorName.coral);
-/// // rgb = .{ .r = 255, .g = 127, .b = 80 }
-/// ```
-fn colorNameToRGB(c: anytype) struct { r: u8, g: u8, b: u8 } {
-    return switch (c) {
-        .aliceblue => .{ .r = 240, .g = 248, .b = 255 },
-        .antiquewhite => .{ .r = 250, .g = 235, .b = 215 },
-        .aqua => .{ .r = 0, .g = 255, .b = 255 },
-        .aquamarine => .{ .r = 127, .g = 255, .b = 212 },
-        .azure => .{ .r = 240, .g = 255, .b = 255 },
-        .beige => .{ .r = 245, .g = 245, .b = 220 },
-        .bisque => .{ .r = 255, .g = 228, .b = 196 },
-        .black => .{ .r = 0, .g = 0, .b = 0 },
-        .blanchedalmond => .{ .r = 255, .g = 235, .b = 205 },
-        .blue => .{ .r = 0, .g = 0, .b = 255 },
-        .blueviolet => .{ .r = 138, .g = 43, .b = 226 },
-        .brown => .{ .r = 165, .g = 42, .b = 42 },
-        .burlywood => .{ .r = 222, .g = 184, .b = 135 },
-        .cadetblue => .{ .r = 95, .g = 158, .b = 160 },
-        .chartreuse => .{ .r = 127, .g = 255, .b = 0 },
-        .chocolate => .{ .r = 210, .g = 105, .b = 30 },
-        .coral => .{ .r = 255, .g = 127, .b = 80 },
-        .cornflowerblue => .{ .r = 100, .g = 149, .b = 237 },
-        .cornsilk => .{ .r = 255, .g = 248, .b = 220 },
-        .crimson => .{ .r = 220, .g = 20, .b = 60 },
-        .cyan => .{ .r = 0, .g = 255, .b = 255 },
-        .darkblue => .{ .r = 0, .g = 0, .b = 139 },
-        .darkcyan => .{ .r = 0, .g = 139, .b = 139 },
-        .darkgoldenrod => .{ .r = 184, .g = 134, .b = 11 },
-        .darkgray => .{ .r = 169, .g = 169, .b = 169 },
-        .darkgreen => .{ .r = 0, .g = 100, .b = 0 },
-        .darkgrey => .{ .r = 169, .g = 169, .b = 169 },
-        .darkkhaki => .{ .r = 189, .g = 183, .b = 107 },
-        .darkmagenta => .{ .r = 139, .g = 0, .b = 139 },
-        .darkolivegreen => .{ .r = 85, .g = 107, .b = 47 },
-        .darkorange => .{ .r = 255, .g = 140, .b = 0 },
-        .darkorchid => .{ .r = 153, .g = 50, .b = 204 },
-        .darkred => .{ .r = 139, .g = 0, .b = 0 },
-        .darksalmon => .{ .r = 233, .g = 150, .b = 122 },
-        .darkseagreen => .{ .r = 143, .g = 188, .b = 143 },
-        .darkslateblue => .{ .r = 72, .g = 61, .b = 139 },
-        .darkslategray => .{ .r = 47, .g = 79, .b = 79 },
-        .darkslategrey => .{ .r = 47, .g = 79, .b = 79 },
-        .darkturquoise => .{ .r = 0, .g = 206, .b = 209 },
-        .darkviolet => .{ .r = 148, .g = 0, .b = 211 },
-        .deeppink => .{ .r = 255, .g = 20, .b = 147 },
-        .deepskyblue => .{ .r = 0, .g = 191, .b = 255 },
-        .dimgray => .{ .r = 105, .g = 105, .b = 105 },
-        .dimgrey => .{ .r = 105, .g = 105, .b = 105 },
-        .dodgerblue => .{ .r = 30, .g = 144, .b = 255 },
-        .firebrick => .{ .r = 178, .g = 34, .b = 34 },
-        .floralwhite => .{ .r = 255, .g = 250, .b = 240 },
-        .forestgreen => .{ .r = 34, .g = 139, .b = 34 },
-        .fuchsia => .{ .r = 255, .g = 0, .b = 255 },
-        .gainsboro => .{ .r = 220, .g = 220, .b = 220 },
-        .ghostwhite => .{ .r = 248, .g = 248, .b = 255 },
-        .gold => .{ .r = 255, .g = 215, .b = 0 },
-        .goldenrod => .{ .r = 218, .g = 165, .b = 32 },
-        .gray => .{ .r = 128, .g = 128, .b = 128 },
-        .green => .{ .r = 0, .g = 128, .b = 0 },
-        .greenyellow => .{ .r = 173, .g = 255, .b = 47 },
-        .grey => .{ .r = 128, .g = 128, .b = 128 },
-        .honeydew => .{ .r = 240, .g = 255, .b = 240 },
-        .hotpink => .{ .r = 255, .g = 105, .b = 180 },
-        .indianred => .{ .r = 205, .g = 92, .b = 92 },
-        .indigo => .{ .r = 75, .g = 0, .b = 130 },
-        .ivory => .{ .r = 255, .g = 255, .b = 240 },
-        .khaki => .{ .r = 240, .g = 230, .b = 140 },
-        .lavender => .{ .r = 230, .g = 230, .b = 250 },
-        .lavenderblush => .{ .r = 255, .g = 240, .b = 245 },
-        .lawngreen => .{ .r = 124, .g = 252, .b = 0 },
-        .lemonchiffon => .{ .r = 255, .g = 250, .b = 205 },
-        .lightblue => .{ .r = 173, .g = 216, .b = 230 },
-        .lightcoral => .{ .r = 240, .g = 128, .b = 128 },
-        .lightcyan => .{ .r = 224, .g = 255, .b = 255 },
-        .lightgoldenrodyellow => .{ .r = 250, .g = 250, .b = 210 },
-        .lightgray => .{ .r = 211, .g = 211, .b = 211 },
-        .lightgreen => .{ .r = 144, .g = 238, .b = 144 },
-        .lightgrey => .{ .r = 211, .g = 211, .b = 211 },
-        .lightpink => .{ .r = 255, .g = 182, .b = 193 },
-        .lightsalmon => .{ .r = 255, .g = 160, .b = 122 },
-        .lightseagreen => .{ .r = 32, .g = 178, .b = 170 },
-        .lightskyblue => .{ .r = 135, .g = 206, .b = 250 },
-        .lightslategray => .{ .r = 119, .g = 136, .b = 153 },
-        .lightslategrey => .{ .r = 119, .g = 136, .b = 153 },
-        .lightsteelblue => .{ .r = 176, .g = 196, .b = 222 },
-        .lightyellow => .{ .r = 255, .g = 255, .b = 224 },
-        .lime => .{ .r = 0, .g = 255, .b = 0 },
-        .limegreen => .{ .r = 50, .g = 205, .b = 50 },
-        .linen => .{ .r = 250, .g = 240, .b = 230 },
-        .magenta => .{ .r = 255, .g = 0, .b = 255 },
-        .maroon => .{ .r = 128, .g = 0, .b = 0 },
-        .mediumaquamarine => .{ .r = 102, .g = 205, .b = 170 },
-        .mediumblue => .{ .r = 0, .g = 0, .b = 205 },
-        .mediumorchid => .{ .r = 186, .g = 85, .b = 211 },
-        .mediumpurple => .{ .r = 147, .g = 112, .b = 219 },
-        .mediumseagreen => .{ .r = 60, .g = 179, .b = 113 },
-        .mediumslateblue => .{ .r = 123, .g = 104, .b = 238 },
-        .mediumspringgreen => .{ .r = 0, .g = 250, .b = 154 },
-        .mediumturquoise => .{ .r = 72, .g = 209, .b = 204 },
-        .mediumvioletred => .{ .r = 199, .g = 21, .b = 133 },
-        .midnightblue => .{ .r = 25, .g = 25, .b = 112 },
-        .mintcream => .{ .r = 245, .g = 255, .b = 250 },
-        .mistyrose => .{ .r = 255, .g = 228, .b = 225 },
-        .moccasin => .{ .r = 255, .g = 228, .b = 181 },
-        .navajowhite => .{ .r = 255, .g = 222, .b = 173 },
-        .navy => .{ .r = 0, .g = 0, .b = 128 },
-        .oldlace => .{ .r = 253, .g = 245, .b = 230 },
-        .olive => .{ .r = 128, .g = 128, .b = 0 },
-        .olivedrab => .{ .r = 107, .g = 142, .b = 35 },
-        .orange => .{ .r = 255, .g = 165, .b = 0 },
-        .orangered => .{ .r = 255, .g = 69, .b = 0 },
-        .orchid => .{ .r = 218, .g = 112, .b = 214 },
-        .palegoldenrod => .{ .r = 238, .g = 232, .b = 170 },
-        .palegreen => .{ .r = 152, .g = 251, .b = 152 },
-        .paleturquoise => .{ .r = 175, .g = 238, .b = 238 },
-        .palevioletred => .{ .r = 219, .g = 112, .b = 147 },
-        .papayawhip => .{ .r = 255, .g = 239, .b = 213 },
-        .peachpuff => .{ .r = 255, .g = 218, .b = 185 },
-        .peru => .{ .r = 205, .g = 133, .b = 63 },
-        .pink => .{ .r = 255, .g = 192, .b = 203 },
-        .plum => .{ .r = 221, .g = 160, .b = 221 },
-        .powderblue => .{ .r = 176, .g = 224, .b = 230 },
-        .purple => .{ .r = 128, .g = 0, .b = 128 },
-        .rebeccapurple => .{ .r = 102, .g = 51, .b = 153 },
-        .red => .{ .r = 255, .g = 0, .b = 0 },
-        .rosybrown => .{ .r = 188, .g = 143, .b = 143 },
-        .royalblue => .{ .r = 65, .g = 105, .b = 225 },
-        .saddlebrown => .{ .r = 139, .g = 69, .b = 19 },
-        .salmon => .{ .r = 250, .g = 128, .b = 114 },
-        .sandybrown => .{ .r = 244, .g = 164, .b = 96 },
-        .seagreen => .{ .r = 46, .g = 139, .b = 87 },
-        .seashell => .{ .r = 255, .g = 245, .b = 238 },
-        .sienna => .{ .r = 160, .g = 82, .b = 45 },
-        .silver => .{ .r = 192, .g = 192, .b = 192 },
-        .skyblue => .{ .r = 135, .g = 206, .b = 235 },
-        .slateblue => .{ .r = 106, .g = 90, .b = 205 },
-        .slategray => .{ .r = 112, .g = 128, .b = 144 },
-        .slategrey => .{ .r = 112, .g = 128, .b = 144 },
-        .snow => .{ .r = 255, .g = 250, .b = 250 },
-        .springgreen => .{ .r = 0, .g = 255, .b = 127 },
-        .steelblue => .{ .r = 70, .g = 130, .b = 180 },
-        .tan => .{ .r = 210, .g = 180, .b = 140 },
-        .teal => .{ .r = 0, .g = 128, .b = 128 },
-        .thistle => .{ .r = 216, .g = 191, .b = 216 },
-        .tomato => .{ .r = 255, .g = 99, .b = 71 },
-        .turquoise => .{ .r = 64, .g = 224, .b = 208 },
-        .violet => .{ .r = 238, .g = 130, .b = 238 },
-        .wheat => .{ .r = 245, .g = 222, .b = 179 },
-        .white => .{ .r = 255, .g = 255, .b = 255 },
-        .whitesmoke => .{ .r = 245, .g = 245, .b = 245 },
-        .yellow => .{ .r = 255, .g = 255, .b = 0 },
-        .yellowgreen => .{ .r = 154, .g = 205, .b = 50 },
-    };
-}

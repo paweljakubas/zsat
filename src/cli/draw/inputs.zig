@@ -237,10 +237,63 @@ test "vectorsParser" {
     try testing.expectEqualDeep(&[3]Vector{ p3a, p3b, p3c }, r3.value.ok[0..3]);
 }
 
+// A polygon ring is a run of point groups that flatten into one vertex list:
+// `[{(0,0)},{(1,0)}]` and `[{(0,0),(1,0)}]` both mean the same two vertices.
+const polygonRingParserRaw = mecha.combine(.{
+    common.skipOpenSquare,
+    pointsParser.many(.{ .collect = true, .min = 1, .separator = common.skipComma }),
+    common.skipCloseSquare,
+});
+const polygonRingParserRawP = @TypeOf(polygonRingParserRaw);
+fn toPolygonRing(arena: std.mem.Allocator, res: polygonRingParserRawP.T) mecha.ConvertError![]const Point {
+    var ring = std.ArrayList(Point).empty;
+    errdefer ring.deinit(arena);
+    for (res) |group| {
+        for (group) |p| try ring.append(arena, p);
+    }
+    return ring.toOwnedSlice(arena);
+}
+const polygonRingParser = polygonRingParserRaw.convert(toPolygonRing);
+
+// One row of polygons: `[[ring],[ring]]`, sharing the row's style.
+const polygonGroupParserRaw = mecha.combine(.{
+    common.skipOpenSquare,
+    polygonRingParser.many(.{ .collect = true, .min = 1, .separator = common.skipComma }),
+    common.skipCloseSquare,
+});
+const polygonGroupParserRawP = @TypeOf(polygonGroupParserRaw);
+fn toPolygonGroup(_: std.mem.Allocator, res: polygonGroupParserRawP.T) mecha.ConvertError![]const []const Point {
+    return res;
+}
+const polygonGroupParser = polygonGroupParserRaw.convert(toPolygonGroup);
+
+test "polygonGroupParser" {
+    var arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+
+    const r1 = try polygonGroupParser.parse(a, "[[{(0,0)},{(1,0)},{(1,1)}]]");
+    const ring1 = try a.dupe(Point, &[3]Point{ .{ .x = 0, .y = 0 }, .{ .x = 1, .y = 0 }, .{ .x = 1, .y = 1 } });
+    const exp1 = [_][]const Point{ring1};
+    try testing.expectEqualDeep(&exp1, r1.value.ok);
+
+    // Points listed inside one brace flatten into the same ring.
+    const r2 = try polygonGroupParser.parse(a, "[[{(0,0),(1,0),(1,1)}]]");
+    try testing.expectEqualDeep(&exp1, r2.value.ok);
+
+    // Two rings in one group share the row.
+    const r3 = try polygonGroupParser.parse(a, "[[{(0,0)},{(1,0)}],[{(2,2)},{(3,2)}]]");
+    const ring3a = try a.dupe(Point, &[2]Point{ .{ .x = 0, .y = 0 }, .{ .x = 1, .y = 0 } });
+    const ring3b = try a.dupe(Point, &[2]Point{ .{ .x = 2, .y = 2 }, .{ .x = 3, .y = 2 } });
+    const exp3 = [_][]const Point{ ring3a, ring3b };
+    try testing.expectEqualDeep(&exp3, r3.value.ok);
+}
+
 pub const InputElement = union(enum) {
     point: Point,
     vector: Vector,
     vectors: []const Vector,
+    polygon: []const []const Point,
 };
 
 pub const InputElementRow = struct {
@@ -282,9 +335,16 @@ const inputElementRowParserRawPoint = mecha.combine(.{
     common.skipCloseBrace,
 }).asStr();
 
+const inputElementRowParserRawPolygon = mecha.combine(.{
+    common.skipOpenSquare,
+    polygonRingParser.many(.{ .collect = true, .min = 1, .separator = common.skipComma }),
+    common.skipCloseSquare,
+}).asStr();
+
 const elementGroupParser = mecha.oneOf(.{
     inputElementRowParserRawVec,
     inputElementRowParserRawPoint,
+    inputElementRowParserRawPolygon,
 });
 
 const inputElementRowParserRaw = mecha.combine(.{
@@ -310,6 +370,13 @@ fn toInputElementRow(arena: std.mem.Allocator, res: inputElementRowParserRawP.T)
 
 fn processGroup(arena: std.mem.Allocator, elements: *std.ArrayList(InputElement), group: []const u8) !void {
     if (group.len >= 2 and group[1] == '[') {
+        // A polygon row wraps rings: `[[{...}],[{...}]]`. A vector row is
+        // `[[1,1],...]`; try the polygon parser first and fall back to vectors.
+        const polygon_result = try polygonGroupParser.parse(arena, group);
+        if (polygon_result.value == .ok) {
+            try elements.append(arena, InputElement{ .polygon = polygon_result.value.ok });
+            return;
+        }
         const result = try vectorsParser.parse(std.heap.page_allocator, group);
         const vs = result.value.ok;
         if (vs.len == 1) {
@@ -411,6 +478,29 @@ test "inputsParser" {
     const row7 = InputElementRow{ .row = &[2]InputElement{ p7a, p7b } };
     const in7 = Inputs{ .input = &[1]InputElementRow{row7} };
     try testing.expectEqualDeep(in7, r7.value.ok);
+
+    // One polygon ring shaped like a triangle.
+    const r8 = try inputsParser.parse(a, "[[{(0,0)},{(1,0)},{(1,1)}]]");
+    const ring8 = try a.dupe(Point, &[3]Point{ .{ .x = 0, .y = 0 }, .{ .x = 1, .y = 0 }, .{ .x = 1, .y = 1 } });
+    const rings8 = try a.dupe([]const Point, &[1][]const Point{ring8});
+    const poly8 = InputElement{ .polygon = rings8 };
+    const row8 = InputElementRow{ .row = &[1]InputElement{poly8} };
+    const in8 = Inputs{ .input = &[1]InputElementRow{row8} };
+    try testing.expectEqualDeep(in8, r8.value.ok);
+
+    // Two rings in one row share the style.
+    const r9 = try inputsParser.parse(a, "[[{(0,0)},{(1,0)}],[{(2,2)},{(3,2)}]]");
+    const ring9a = try a.dupe(Point, &[2]Point{ .{ .x = 0, .y = 0 }, .{ .x = 1, .y = 0 } });
+    const ring9b = try a.dupe(Point, &[2]Point{ .{ .x = 2, .y = 2 }, .{ .x = 3, .y = 2 } });
+    const rings9 = try a.dupe([]const Point, &[2][]const Point{ ring9a, ring9b });
+    const poly9 = InputElement{ .polygon = rings9 };
+    const row9 = InputElementRow{ .row = &[1]InputElement{poly9} };
+    const in9 = Inputs{ .input = &[1]InputElementRow{row9} };
+    try testing.expectEqualDeep(in9, r9.value.ok);
+
+    // A polygon row is rejected when its brackets are unbalanced.
+    const bad = try inputsParser.parse(a, "[[{(0,0)}]");
+    try testing.expect(bad.value == .err);
 }
 
 pub const Angle = union(enum) {

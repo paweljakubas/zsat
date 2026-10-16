@@ -8,6 +8,7 @@ const common = @import("common.zig");
 pub const StyleType = enum {
     vec2d,
     pt2d,
+    poly2d,
 
     pub fn defaultStyleType() StyleType {
         return .vec2d;
@@ -111,6 +112,26 @@ pub const LineOpacityType = struct {
     }
 };
 
+pub const FillColorType = struct {
+    value: common.ColorName,
+
+    pub fn defaultFillColorType() FillColorType {
+        return FillColorType{
+            .value = .grey,
+        };
+    }
+};
+
+pub const FillOpacityType = struct {
+    value: u8, // Same 0-100 scale as the line opacity, 0 makes the fill invisible.
+
+    pub fn defaultFillOpacityType() FillOpacityType {
+        return FillOpacityType{
+            .value = 75,
+        };
+    }
+};
+
 pub const LineCap = enum {
     none,
     butt,
@@ -168,6 +189,13 @@ pub const Attributes = struct {
     lineDashing: ?LineDashingType = null,
     pointShape: ?PointShapeType = null,
     pointSize: ?PointSizeType = null,
+    // poly2d: the polygon fill, and the vertex markers whose presence -- not
+    // just their look -- is what draws them, hence the tri-state enable flag.
+    fillColor: ?FillColorType = null,
+    fillOpacity: ?FillOpacityType = null,
+    pointColor: ?LineColorType = null,
+    pointOpacity: ?LineOpacityType = null,
+    pointEnabled: ?bool = null,
 };
 
 pub const PointShape = enum {
@@ -194,7 +222,9 @@ pub const PointSizeType = struct {
 fn attributesEmpty(a: Attributes) bool {
     return a.lineWidth == null and a.lineColor == null and a.lineOpacity == null and
         a.lineCap == null and a.lineJoin == null and a.lineDashing == null and
-        a.pointShape == null and a.pointSize == null;
+        a.pointShape == null and a.pointSize == null and
+        a.fillColor == null and a.fillOpacity == null and
+        a.pointColor == null and a.pointOpacity == null and a.pointEnabled == null;
 }
 
 const AttributesUnion = union(enum) {
@@ -206,6 +236,11 @@ const AttributesUnion = union(enum) {
     lineDashing: ?LineDashingType,
     pointShape: PointShapeType,
     pointSize: PointSizeType,
+    fillColor: FillColorType,
+    fillOpacity: FillOpacityType,
+    pointColor: LineColorType,
+    pointOpacity: LineOpacityType,
+    pointEnabled: bool,
 };
 
 //Parsers
@@ -237,7 +272,7 @@ test "styleNumber" {
 }
 
 const styleTypeParserRaw =
-    mecha.combine(.{ common.skipWhitespace, mecha.convert(mecha.oneOf(.{ mecha.string("pt2d"), mecha.string("vec2d") }).asStr(), mecha.toEnum(StyleType)) });
+    mecha.combine(.{ common.skipWhitespace, mecha.convert(mecha.oneOf(.{ mecha.string("pt2d"), mecha.string("vec2d"), mecha.string("poly2d") }).asStr(), mecha.toEnum(StyleType)) });
 const styleTypeParserRawP = @TypeOf(styleTypeParserRaw);
 fn toElementTypeUnion(_: std.mem.Allocator, res: styleTypeParserRawP.T) mecha.ConvertError!StyleValueUnion {
     return StyleValueUnion{ .styleType = res };
@@ -260,6 +295,9 @@ test "styleType" {
 
     const r4 = try styleTypeParserRaw.parse(a, "dot");
     try testing.expectEqual(0, r4.index);
+
+    const r5 = try styleTypeParserRaw.parse(a, "poly2d");
+    try testing.expectEqual(.poly2d, r5.value.ok);
 }
 
 test "styleTypeUnion" {
@@ -870,6 +908,37 @@ test "LineDashingTypeParserTyped" {
     try testing.expectEqualDeep(LineDashingType{ .reference = .normalized, .onOff = &[_]u16{ 2, 3, 10 }, .offset = 0 }, r4.value.ok);
 }
 
+// poly2d sub-block parsers. `fill:[...]` and `point:[...]` accept the same
+// per-attribute key syntax as the flat list, so the raw parsers above are
+// reused and only the target field differs.
+fn toFillColorUnion(_: std.mem.Allocator, res: lineColorTypeParserRawP.T) mecha.ConvertError!AttributesUnion {
+    return AttributesUnion{ .fillColor = FillColorType{ .value = res } };
+}
+const fillColorUnionParser = lineColorTypeParserRaw.convert(toFillColorUnion);
+
+fn toFillOpacityUnion(_: std.mem.Allocator, res: lineOpacityTypeParserRawP.T) mecha.ConvertError!AttributesUnion {
+    return AttributesUnion{ .fillOpacity = FillOpacityType{ .value = res } };
+}
+const fillOpacityUnionParser = lineOpacityTypeParserRaw.convert(toFillOpacityUnion);
+
+fn toPointColorUnion(_: std.mem.Allocator, res: lineColorTypeParserRawP.T) mecha.ConvertError!AttributesUnion {
+    return AttributesUnion{ .pointColor = LineColorType{ .value = res } };
+}
+const pointColorUnionParser = lineColorTypeParserRaw.convert(toPointColorUnion);
+
+fn toPointOpacityUnion(_: std.mem.Allocator, res: lineOpacityTypeParserRawP.T) mecha.ConvertError!AttributesUnion {
+    return AttributesUnion{ .pointOpacity = LineOpacityType{ .value = res } };
+}
+const pointOpacityUnionParser = lineOpacityTypeParserRaw.convert(toPointOpacityUnion);
+
+// `none` inside a point block says the markers stay off while the fields next
+// to it are kept, which is how an inherited `point:[...]` reads back after an
+// override turned the markers off.
+fn toPointEnabledUnion(_: std.mem.Allocator, _: []const u8) mecha.ConvertError!AttributesUnion {
+    return AttributesUnion{ .pointEnabled = false };
+}
+const pointNoneUnionParser = mecha.string("none").convert(toPointEnabledUnion);
+
 //Attributes parser
 const attributesUnionParser = mecha.oneOf(.{
     lineWidthUnionParser,
@@ -962,6 +1031,11 @@ fn manyToAttributes(arena: std.mem.Allocator, fields: []AttributesUnion) mecha.C
         .lineDashing => |f| res.lineDashing = f,
         .pointShape => |f| res.pointShape = f,
         .pointSize => |f| res.pointSize = f,
+        .fillColor => |f| res.fillColor = f,
+        .fillOpacity => |f| res.fillOpacity = f,
+        .pointColor => |f| res.pointColor = f,
+        .pointOpacity => |f| res.pointOpacity = f,
+        .pointEnabled => |f| res.pointEnabled = f,
     };
 
     arena.free(fields);
@@ -1106,15 +1180,156 @@ test "attributesParserBracketedUnion" {
     try testing.expectEqual(exp_value5, r5.value.ok);
 }
 
+// poly2d sub-blocks: `line:[...] | none`, `fill:[...] | none`,
+// `point:[...] | none` at the style-body level. Each body is the flat key
+// syntax restricted to that block's keys; the `none` form collapses to the
+// one field that turns the aspect off.
+const lineBlockAttrsParser = mecha.many(mecha.oneOf(.{
+    lineWidthUnionParser,
+    lineColorUnionParser,
+    lineOpacityUnionParser,
+    lineCapUnionParser,
+    lineJoinUnionParser,
+    lineDashingNullParser,
+    lineDashingUnionParser,
+}), .{ .separator = attributeSeparatorParser }).convert(manyToAttributes);
+
+const fillBlockAttrsParser = mecha.many(mecha.oneOf(.{
+    fillColorUnionParser,
+    fillOpacityUnionParser,
+}), .{ .separator = attributeSeparatorParser }).convert(manyToAttributes);
+
+const pointBlockAttrsParser = mecha.many(mecha.oneOf(.{
+    pointNoneUnionParser,
+    pointShapeUnionParser,
+    pointSizeUnionParser,
+    pointColorUnionParser,
+    pointOpacityUnionParser,
+}), .{ .separator = attributeSeparatorParser }).convert(manyToAttributes);
+
+const lineNoneAttrsParser = mecha.string("none").convert(struct {
+    fn toAttrs(_: std.mem.Allocator, _: []const u8) mecha.ConvertError!Attributes {
+        return Attributes{ .lineWidth = LineWidthType{ .reference = .output, .value = 0 } };
+    }
+}.toAttrs);
+
+const fillNoneAttrsParser = mecha.string("none").convert(struct {
+    fn toAttrs(_: std.mem.Allocator, _: []const u8) mecha.ConvertError!Attributes {
+        return Attributes{ .fillOpacity = FillOpacityType{ .value = 0 } };
+    }
+}.toAttrs);
+
+const pointNoneAttrsParser = mecha.string("none").convert(struct {
+    fn toAttrs(_: std.mem.Allocator, _: []const u8) mecha.ConvertError!Attributes {
+        return Attributes{ .pointEnabled = false };
+    }
+}.toAttrs);
+
+const lineBlockContentParser = mecha.oneOf(.{
+    lineNoneAttrsParser,
+    mecha.combine(.{ skipOpenRecBracket, common.skipWhitespace, lineBlockAttrsParser, skipCloseRecBracket }),
+});
+
+const fillBlockContentParser = mecha.oneOf(.{
+    fillNoneAttrsParser,
+    mecha.combine(.{ skipOpenRecBracket, common.skipWhitespace, fillBlockAttrsParser, skipCloseRecBracket }),
+});
+
+// A point block turns the markers on by being written at all, unless it says
+// `none` itself; that keeps `point:[sh:square]` meaning "on, square markers"
+// and `point:[none, sh:square]` meaning "off, but remember the shape".
+const pointBlockContentParser = mecha.oneOf(.{
+    pointNoneAttrsParser,
+    mecha.combine(.{ skipOpenRecBracket, common.skipWhitespace, pointBlockAttrsParser, skipCloseRecBracket }).convert(struct {
+        fn enableMarkers(_: std.mem.Allocator, res: anytype) mecha.ConvertError!Attributes {
+            var attrs = res;
+            if (attrs.pointEnabled == null) attrs.pointEnabled = true;
+            return attrs;
+        }
+    }.enableMarkers),
+});
+
+const lineBlockParserRaw = mecha.combine(.{
+    mecha.string("line").discard(),
+    common.skipWhitespace,
+    mecha.ascii.char(':').discard(),
+    common.skipWhitespace,
+    lineBlockContentParser,
+});
+const lineBlockParserRawP = @TypeOf(lineBlockParserRaw);
+fn toLineBlockUnion(_: std.mem.Allocator, res: lineBlockParserRawP.T) mecha.ConvertError!StyleValueUnion {
+    return StyleValueUnion{ .attributes = res };
+}
+const lineBlockUnionParser = lineBlockParserRaw.convert(toLineBlockUnion);
+
+const fillBlockParserRaw = mecha.combine(.{
+    mecha.string("fill").discard(),
+    common.skipWhitespace,
+    mecha.ascii.char(':').discard(),
+    common.skipWhitespace,
+    fillBlockContentParser,
+});
+const fillBlockParserRawP = @TypeOf(fillBlockParserRaw);
+fn toFillBlockUnion(_: std.mem.Allocator, res: fillBlockParserRawP.T) mecha.ConvertError!StyleValueUnion {
+    return StyleValueUnion{ .attributes = res };
+}
+const fillBlockUnionParser = fillBlockParserRaw.convert(toFillBlockUnion);
+
+const pointBlockParserRaw = mecha.combine(.{
+    mecha.string("point").discard(),
+    common.skipWhitespace,
+    mecha.ascii.char(':').discard(),
+    common.skipWhitespace,
+    pointBlockContentParser,
+});
+const pointBlockParserRawP = @TypeOf(pointBlockParserRaw);
+fn toPointBlockUnion(_: std.mem.Allocator, res: pointBlockParserRawP.T) mecha.ConvertError!StyleValueUnion {
+    return StyleValueUnion{ .attributes = res };
+}
+const pointBlockUnionParser = pointBlockParserRaw.convert(toPointBlockUnion);
+
 //Style parser
 const styleValueUnionParser = mecha.oneOf(.{
     styleTypeUnionParser,
     coordinateTypeUnionParser,
     coordinateOrientationUnionParser,
     plotStepsUnionParser,
+    lineBlockUnionParser,
+    fillBlockUnionParser,
+    pointBlockUnionParser,
     attributesParserBracketedUnion,
 });
-const many_styleValueUnionParser = mecha.many(styleValueUnionParser, .{ .separator = common.skipWhitespace });
+// Between body fields either a comma or plain whitespace separates them, so
+// both `vec2d polar` and `line:[...], fill:[...]` read as one run.
+const many_styleValueUnionParser = mecha.many(styleValueUnionParser, .{ .separator = mecha.oneOf(.{ common.skipComma, common.skipWhitespace }) });
+
+/// Copies every set field of `src` over `dst`; the fields `src` leaves null
+/// keep what `dst` already had. Sub-blocks of one body arrive as separate
+/// attribute sets and inheritance arrives as an override, and both have to
+/// accumulate field for field rather than replace the whole struct.
+fn mergeAttributes(dst: *Attributes, src: Attributes) void {
+    if (src.lineWidth) |v| dst.lineWidth = v;
+    if (src.lineColor) |v| dst.lineColor = v;
+    if (src.lineOpacity) |v| dst.lineOpacity = v;
+    if (src.lineCap) |v| dst.lineCap = v;
+    if (src.lineJoin) |v| dst.lineJoin = v;
+    if (src.lineDashing) |v| dst.lineDashing = v;
+    if (src.pointShape) |v| dst.pointShape = v;
+    if (src.pointSize) |v| dst.pointSize = v;
+    if (src.fillColor) |v| dst.fillColor = v;
+    if (src.fillOpacity) |v| dst.fillOpacity = v;
+    if (src.pointColor) |v| dst.pointColor = v;
+    if (src.pointOpacity) |v| dst.pointOpacity = v;
+    if (src.pointEnabled) |v| dst.pointEnabled = v;
+}
+
+fn mergeStyleAttributes(style_value: *StyleValue, attrs: Attributes) void {
+    if (attributesEmpty(attrs)) return;
+    var merged = style_value.attributes orelse Attributes{};
+    mergeAttributes(&merged, attrs);
+    style_value.attributes = merged;
+}
+
 fn manyToStyleValue(arena: std.mem.Allocator, fields: []StyleValueUnion) mecha.ConvertError!StyleValue {
     var res = StyleValue{};
     for (fields) |field| switch (field) {
@@ -1122,9 +1337,7 @@ fn manyToStyleValue(arena: std.mem.Allocator, fields: []StyleValueUnion) mecha.C
         .coordinateSystem => |f| res.coordinateSystem = f,
         .coordinateOrientation => |f| res.coordinateOrientation = f,
         .plotSteps => |f| res.plotSteps = f,
-        .attributes => |f| {
-            if (!attributesEmpty(f)) res.attributes = f;
-        },
+        .attributes => |f| mergeStyleAttributes(&res, f),
     };
 
     arena.free(fields);
@@ -1200,6 +1413,57 @@ test "styleValueParser" {
         .attributes = styles4,
     };
     try testing.expectEqualDeep(exp_value4, r4.value.ok);
+
+    const r5 = try styleValueParser.parse(a, "poly2d line:[l:10, c:red] fill:[c:blue, o:40] point:[sh:square, s:8]");
+    const exp_value5 = StyleValue{
+        .styleType = .poly2d,
+        .attributes = Attributes{
+            .lineWidth = LineWidthType{ .reference = .normalized, .value = 10 },
+            .lineColor = LineColorType{ .value = .red },
+            .fillColor = FillColorType{ .value = .blue },
+            .fillOpacity = FillOpacityType{ .value = 40 },
+            .pointShape = PointShapeType{ .value = .square },
+            .pointSize = PointSizeType{ .value = 8 },
+            .pointEnabled = true,
+        },
+    };
+    try testing.expectEqualDeep(exp_value5, r5.value.ok);
+
+    // The three `none` forms each turn exactly one aspect off.
+    const r6 = try styleValueParser.parse(a, "poly2d line:none fill:none point:none");
+    const exp_value6 = StyleValue{
+        .styleType = .poly2d,
+        .attributes = Attributes{
+            .lineWidth = LineWidthType{ .reference = .output, .value = 0 },
+            .fillOpacity = FillOpacityType{ .value = 0 },
+            .pointEnabled = false,
+        },
+    };
+    try testing.expectEqualDeep(exp_value6, r6.value.ok);
+
+    // `none` inside a point block keeps the marker fields set next to it.
+    const r7 = try styleValueParser.parse(a, "poly2d point:[none, c:red, sh:square]");
+    const exp_value7 = StyleValue{
+        .styleType = .poly2d,
+        .attributes = Attributes{
+            .pointShape = PointShapeType{ .value = .square },
+            .pointColor = LineColorType{ .value = .red },
+            .pointEnabled = false,
+        },
+    };
+    try testing.expectEqualDeep(exp_value7, r7.value.ok);
+
+    // A flat list and a sub-block in one body have to accumulate, not
+    // overwrite each other.
+    const r8 = try styleValueParser.parse(a, "poly2d [l:10] fill:[c:red]");
+    const exp_value8 = StyleValue{
+        .styleType = .poly2d,
+        .attributes = Attributes{
+            .lineWidth = LineWidthType{ .reference = .normalized, .value = 10 },
+            .fillColor = FillColorType{ .value = .red },
+        },
+    };
+    try testing.expectEqualDeep(exp_value8, r8.value.ok);
 }
 
 const bodyParser = mecha.combine(.{ common.skipOpenBrace, many_styleValueUnionParser, common.skipCloseBrace });
@@ -1227,9 +1491,7 @@ fn toStyle(_: std.mem.Allocator, res: styleParserRawP.T) mecha.ConvertError!Styl
             .coordinateSystem => |f| styleValue.coordinateSystem = f,
             .coordinateOrientation => |f| styleValue.coordinateOrientation = f,
             .plotSteps => |f| styleValue.plotSteps = f,
-            .attributes => |f| {
-                if (!attributesEmpty(f)) styleValue.attributes = f;
-            },
+            .attributes => |f| mergeStyleAttributes(&styleValue, f),
         };
     }
     return Style{ .styleNumber = styleNumber, .styleValue = styleValue };
@@ -1265,9 +1527,7 @@ fn toPointStyle(_: std.mem.Allocator, res: pointStyleParserRawP.T) mecha.Convert
             .coordinateSystem => |coordinate_system| styleValue.coordinateSystem = coordinate_system,
             .coordinateOrientation => |coordinate_orientation| styleValue.coordinateOrientation = coordinate_orientation,
             .plotSteps => |plot_steps| styleValue.plotSteps = plot_steps,
-            .attributes => |attributes| {
-                if (!attributesEmpty(attributes)) styleValue.attributes = attributes;
-            },
+            .attributes => |attributes| mergeStyleAttributes(&styleValue, attributes),
         };
     }
     if (styleValue.styleType != .pt2d) return error.ConversionFailed;
@@ -1468,6 +1728,11 @@ pub const defaultStyleValue = StyleValue{
         .lineDashing = null,
         .pointShape = PointShapeType{ .value = .circle },
         .pointSize = PointSizeType{ .value = 10 },
+        .fillColor = FillColorType{ .value = .grey },
+        .fillOpacity = FillOpacityType{ .value = 75 },
+        .pointColor = null,
+        .pointOpacity = null,
+        .pointEnabled = null,
     },
 };
 
@@ -1510,14 +1775,7 @@ pub fn resolveStyles(arena: std.mem.Allocator, styles: []const Style) ![]Style {
 
         if (style.styleValue.attributes) |override_attrs| {
             var resolved_attrs = resolved.attributes orelse Attributes{};
-            if (override_attrs.lineWidth) |l| resolved_attrs.lineWidth = l;
-            if (override_attrs.lineColor) |lc| resolved_attrs.lineColor = lc;
-            if (override_attrs.lineOpacity) |lo| resolved_attrs.lineOpacity = lo;
-            if (override_attrs.lineCap) |le| resolved_attrs.lineCap = le;
-            if (override_attrs.lineJoin) |lj| resolved_attrs.lineJoin = lj;
-            if (override_attrs.lineDashing) |ld| resolved_attrs.lineDashing = ld;
-            if (override_attrs.pointShape) |ps| resolved_attrs.pointShape = ps;
-            if (override_attrs.pointSize) |psz| resolved_attrs.pointSize = psz;
+            mergeAttributes(&resolved_attrs, override_attrs);
             resolved.attributes = resolved_attrs;
         }
 
@@ -1673,6 +1931,67 @@ test "serializeStyle pt2d" {
     try testing.expectEqualStrings("e0:{pt2d xy fixed last [sh:square, s:5, c: black, o: 100]}", s);
 }
 
+test "resolveStyles poly2d inheritance" {
+    var arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+
+    // e1 folds the fill it inherits from e0 together with the marker override
+    // of its own, and the aspects nobody named fall back to the defaults.
+    const r1 = try stylesParser.parse(a, "e0:{poly2d fill:[c:red], point:[sh:square]}, e1: e0{point:none}");
+    const resolved = try resolveStyles(a, r1.value.ok);
+    try testing.expectEqual(StyleType.poly2d, resolved[1].styleValue.styleType);
+    try testing.expectEqual(FillColorType{ .value = .red }, resolved[1].styleValue.attributes.?.fillColor.?);
+    try testing.expectEqual(FillOpacityType{ .value = 75 }, resolved[1].styleValue.attributes.?.fillOpacity.?);
+    try testing.expectEqual(false, resolved[1].styleValue.attributes.?.pointEnabled.?);
+    // `point:none` turns the markers off but does not forget their shape.
+    try testing.expectEqual(PointShape.square, resolved[1].styleValue.attributes.?.pointShape.?.value);
+    try testing.expectEqual(@as(u16, 10), resolved[1].styleValue.attributes.?.lineWidth.?.value);
+}
+
+test "serializeStyle poly2d" {
+    var arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+
+    const r1 = try stylesParser.parse(a, "e0:{poly2d line:[l:6, c:blue, o:80], fill:[c:red], point:[sh:square, s:8]}");
+    const resolved = try resolveStyles(a, r1.value.ok);
+    const s = try serializeStyle(a, resolved[0]);
+    try testing.expectEqualStrings(
+        "e0:{poly2d xy fixed last [line:[l:6, c: blue, o: 80, e:none, j: none, d:none], fill:[c: red, o: 75], point:[sh:square, s:8, c: blue, o: 80]]}",
+        s,
+    );
+
+    // Without a marker block the point aspect reads as off.
+    const r2 = try stylesParser.parse(a, "e1:{poly2d}");
+    const resolved2 = try resolveStyles(a, r2.value.ok);
+    const s2 = try serializeStyle(a, resolved2[0]);
+    try testing.expectEqualStrings(
+        "e1:{poly2d xy fixed last [line:[l:10, c: black, o: 100, e:none, j: none, d:none], fill:[c: grey, o: 75], point:[none, sh:circle, s:10, c: black, o: 100]]}",
+        s2,
+    );
+}
+
+/// The value of a `d:` key in a fully spelled-out style: the pattern with its
+/// offset, or `none` when the line does not dash.
+fn dashingValue(allocator: std.mem.Allocator, has_dashing: bool, ld: LineDashingType) ![]const u8 {
+    if (!has_dashing or ld.onOff.len == 0) return allocator.dupe(u8, "none");
+    var dash_parts: std.ArrayList([]const u8) = .empty;
+    defer {
+        for (dash_parts.items) |p| allocator.free(p);
+        dash_parts.deinit(allocator);
+    }
+    try dash_parts.append(allocator, try allocator.dupe(u8, "["));
+    for (ld.onOff, 0..) |v, i| {
+        if (i > 0) try dash_parts.append(allocator, try allocator.dupe(u8, ", "));
+        try dash_parts.append(allocator, try std.fmt.allocPrint(allocator, "{}", .{v}));
+    }
+    try dash_parts.append(allocator, try allocator.dupe(u8, "]"));
+    const inner = try std.mem.join(allocator, "", dash_parts.items);
+    defer allocator.free(inner);
+    return std.fmt.allocPrint(allocator, "{s} {}", .{ inner, ld.offset });
+}
+
 /// Serializes a resolved Style to its string representation, filling in defaults.
 /// Suitable for --debug output so users see the effective settings.
 pub fn serializeStyle(allocator: std.mem.Allocator, style: Style) ![]const u8 {
@@ -1705,6 +2024,47 @@ pub fn serializeStyle(allocator: std.mem.Allocator, style: Style) ![]const u8 {
     // Plot steps
     const ps = sv.plotSteps orelse .last;
     try parts.append(allocator, try std.fmt.allocPrint(allocator, " {s}", .{@tagName(ps)}));
+
+    // Attributes. A poly2d writes its aspects as sub-blocks, so it returns a
+    // line shaped like ` [line:[...], fill:[...], point:[...]]}` instead of the
+    // one flat list the other types share.
+    if (st == .poly2d) {
+        const attrs = sv.attributes orelse Attributes{};
+        const l = attrs.lineWidth orelse LineWidthType.defaultLineWidthType();
+        const lc = attrs.lineColor orelse LineColorType.defaultLineColorType();
+        const lo = attrs.lineOpacity orelse LineOpacityType.defaultLineOpacityType();
+        const le = attrs.lineCap orelse LineCapType.defaultLineCapType();
+        const lj = attrs.lineJoin orelse LineJoinType.defaultLineJoinType();
+        const has_dashing = attrs.lineDashing != null;
+        const ld = attrs.lineDashing orelse LineDashingType.defaultLineDashingType();
+        const fc = attrs.fillColor orelse FillColorType.defaultFillColorType();
+        const fo = attrs.fillOpacity orelse FillOpacityType.defaultFillOpacityType();
+        const psh = attrs.pointShape orelse PointShapeType.defaultPointShapeType();
+        const psz = attrs.pointSize orelse PointSizeType.defaultPointSizeType();
+        const pc = attrs.pointColor orelse lc;
+        const po = attrs.pointOpacity orelse lo;
+        const dash_value = try dashingValue(allocator, has_dashing, ld);
+        defer allocator.free(dash_value);
+        const marker_head: []const u8 = if (attrs.pointEnabled == true) "" else "none, ";
+
+        try parts.append(allocator, try std.fmt.allocPrint(allocator, " [line:[l:{}, c: {s}, o: {}, e:{s}, j: {s}, d:{s}], fill:[c: {s}, o: {}], point:[{s}sh:{s}, s:{}, c: {s}, o: {}]]}}", .{
+            l.value,
+            @tagName(lc.value),
+            lo.value,
+            @tagName(le.value),
+            @tagName(lj.value),
+            dash_value,
+            @tagName(fc.value),
+            fo.value,
+            marker_head,
+            @tagName(psh.value),
+            psz.value,
+            @tagName(pc.value),
+            po.value,
+        }));
+
+        return try std.mem.join(allocator, "", parts.items);
+    }
 
     // Attributes
     if (st == .pt2d) {
@@ -1742,24 +2102,8 @@ pub fn serializeStyle(allocator: std.mem.Allocator, style: Style) ![]const u8 {
     }));
 
     // Dashing pattern
-    if (has_dashing and ld.onOff.len > 0) {
-        var dash_parts = std.ArrayList([]const u8).empty;
-        defer {
-            for (dash_parts.items) |p| allocator.free(p);
-            dash_parts.deinit(allocator);
-        }
-        try dash_parts.append(allocator, try allocator.dupe(u8, "["));
-        for (ld.onOff, 0..) |v, i| {
-            if (i > 0) try dash_parts.append(allocator, try allocator.dupe(u8, ", "));
-            try dash_parts.append(allocator, try std.fmt.allocPrint(allocator, "{}", .{v}));
-        }
-        try dash_parts.append(allocator, try allocator.dupe(u8, "]"));
-        const dash_str = try std.mem.join(allocator, "", dash_parts.items);
-        try parts.append(allocator, dash_str);
-        try parts.append(allocator, try std.fmt.allocPrint(allocator, " {}]}}", .{ld.offset}));
-    } else {
-        try parts.append(allocator, try allocator.dupe(u8, "none]}"));
-    }
+    try parts.append(allocator, try dashingValue(allocator, has_dashing, ld));
+    try parts.append(allocator, try allocator.dupe(u8, "]}"));
 
     return try std.mem.join(allocator, "", parts.items);
 }
@@ -1837,42 +2181,115 @@ pub fn serializeStyleMinimal(allocator: std.mem.Allocator, name: []const u8, sty
     var body: std.ArrayList([]const u8) = .empty;
     defer body.deinit(allocator);
 
-    if (style_type == .pt2d) {
-        const shape = attrs.pointShape orelse base_attrs.pointShape.?;
-        if (shape.value != base_attrs.pointShape.?.value) try body.append(allocator, try std.fmt.allocPrint(allocator, "sh:{s}", .{@tagName(shape.value)}));
-        const size = attrs.pointSize orelse base_attrs.pointSize.?;
-        if (size.value != base_attrs.pointSize.?.value) try body.append(allocator, try std.fmt.allocPrint(allocator, "s:{}", .{size.value}));
-        const color = attrs.lineColor orelse base_attrs.lineColor.?;
-        if (color.value != base_attrs.lineColor.?.value) try body.append(allocator, try std.fmt.allocPrint(allocator, "c:{s}", .{@tagName(color.value)}));
-        const opacity = attrs.lineOpacity orelse base_attrs.lineOpacity.?;
-        if (opacity.value != base_attrs.lineOpacity.?.value) try body.append(allocator, try std.fmt.allocPrint(allocator, "o:{}", .{opacity.value}));
-    } else {
+    if (style_type == .poly2d) {
+        // Each aspect gets its own sub-block, and only the parts that differ
+        // from the defaults go in: an aspect left alone writes no block at all.
+        var line_fields: std.ArrayList([]const u8) = .empty;
+        defer line_fields.deinit(allocator);
         const width = attrs.lineWidth orelse base_attrs.lineWidth.?;
-        if (width.reference != base_attrs.lineWidth.?.reference or width.value != base_attrs.lineWidth.?.value) try body.append(allocator, try std.fmt.allocPrint(allocator, "{s}:{}", .{ lineWidthTag(width.reference), width.value }));
-        const color = attrs.lineColor orelse base_attrs.lineColor.?;
-        if (color.value != base_attrs.lineColor.?.value) try body.append(allocator, try std.fmt.allocPrint(allocator, "c:{s}", .{@tagName(color.value)}));
-        const opacity = attrs.lineOpacity orelse base_attrs.lineOpacity.?;
-        if (opacity.value != base_attrs.lineOpacity.?.value) try body.append(allocator, try std.fmt.allocPrint(allocator, "o:{}", .{opacity.value}));
+        if (width.reference != base_attrs.lineWidth.?.reference or width.value != base_attrs.lineWidth.?.value) try line_fields.append(allocator, try std.fmt.allocPrint(allocator, "{s}:{}", .{ lineWidthTag(width.reference), width.value }));
+        const line_color = attrs.lineColor orelse base_attrs.lineColor.?;
+        if (line_color.value != base_attrs.lineColor.?.value) try line_fields.append(allocator, try std.fmt.allocPrint(allocator, "c:{s}", .{@tagName(line_color.value)}));
+        const line_opacity = attrs.lineOpacity orelse base_attrs.lineOpacity.?;
+        if (line_opacity.value != base_attrs.lineOpacity.?.value) try line_fields.append(allocator, try std.fmt.allocPrint(allocator, "o:{}", .{line_opacity.value}));
         const cap = attrs.lineCap orelse base_attrs.lineCap.?;
-        if (cap.value != base_attrs.lineCap.?.value) try body.append(allocator, try std.fmt.allocPrint(allocator, "e:{s}", .{@tagName(cap.value)}));
+        if (cap.value != base_attrs.lineCap.?.value) try line_fields.append(allocator, try std.fmt.allocPrint(allocator, "e:{s}", .{@tagName(cap.value)}));
         const join = attrs.lineJoin orelse base_attrs.lineJoin.?;
-        if (join.value != base_attrs.lineJoin.?.value) try body.append(allocator, try std.fmt.allocPrint(allocator, "j:{s}", .{@tagName(join.value)}));
-    }
-
-    // A resolved style without dashing draws a solid line, so only a style that
-    // asked for some needs it written out, and `d:none` has to be kept as it
-    // turns dashing back off.
-    if (attrs.lineDashing) |dashing| {
-        if (dashing.onOff.len == 0) {
-            try body.append(allocator, try allocator.dupe(u8, "d:none"));
-        } else {
-            var dashes: std.ArrayList([]const u8) = .empty;
-            defer dashes.deinit(allocator);
-            for (dashing.onOff, 0..) |v, i| {
-                if (i > 0) try dashes.append(allocator, try allocator.dupe(u8, ", "));
-                try dashes.append(allocator, try std.fmt.allocPrint(allocator, "{}", .{v}));
+        if (join.value != base_attrs.lineJoin.?.value) try line_fields.append(allocator, try std.fmt.allocPrint(allocator, "j:{s}", .{@tagName(join.value)}));
+        // Dashing is an aspect of the stroke, so it joins the line fields
+        // rather than standing as a body field of its own.
+        if (attrs.lineDashing) |dashing| {
+            if (dashing.onOff.len == 0) {
+                try line_fields.append(allocator, try allocator.dupe(u8, "d:none"));
+            } else {
+                var dashes: std.ArrayList([]const u8) = .empty;
+                defer dashes.deinit(allocator);
+                for (dashing.onOff, 0..) |v, i| {
+                    if (i > 0) try dashes.append(allocator, try allocator.dupe(u8, ", "));
+                    try dashes.append(allocator, try std.fmt.allocPrint(allocator, "{}", .{v}));
+                }
+                try line_fields.append(allocator, try std.fmt.allocPrint(allocator, "{s}:[{s}] {}", .{ dashingTag(dashing.reference), try std.mem.join(allocator, "", dashes.items), dashing.offset }));
             }
-            try body.append(allocator, try std.fmt.allocPrint(allocator, "{s}:[{s}] {}", .{ dashingTag(dashing.reference), try std.mem.join(allocator, "", dashes.items), dashing.offset }));
+        }
+        if (line_fields.items.len > 0) {
+            try body.append(allocator, try std.fmt.allocPrint(allocator, "line:[{s}]", .{try std.mem.join(allocator, ", ", line_fields.items)}));
+        }
+
+        var fill_fields: std.ArrayList([]const u8) = .empty;
+        defer fill_fields.deinit(allocator);
+        const fill_color = attrs.fillColor orelse base_attrs.fillColor.?;
+        if (fill_color.value != base_attrs.fillColor.?.value) try fill_fields.append(allocator, try std.fmt.allocPrint(allocator, "c:{s}", .{@tagName(fill_color.value)}));
+        const fill_opacity = attrs.fillOpacity orelse base_attrs.fillOpacity.?;
+        if (fill_opacity.value != base_attrs.fillOpacity.?.value) try fill_fields.append(allocator, try std.fmt.allocPrint(allocator, "o:{}", .{fill_opacity.value}));
+        if (fill_fields.items.len > 0) {
+            try body.append(allocator, try std.fmt.allocPrint(allocator, "fill:[{s}]", .{try std.mem.join(allocator, ", ", fill_fields.items)}));
+        }
+
+        if (attrs.pointEnabled) |enabled| {
+            // A marker block carries `none` first while the markers are off, so
+            // the shape and size an override inherited stay readable.
+            var point_fields: std.ArrayList([]const u8) = .empty;
+            defer point_fields.deinit(allocator);
+            if (!enabled) try point_fields.append(allocator, try allocator.dupe(u8, "none"));
+            const shape = attrs.pointShape orelse base_attrs.pointShape.?;
+            if (shape.value != base_attrs.pointShape.?.value) try point_fields.append(allocator, try std.fmt.allocPrint(allocator, "sh:{s}", .{@tagName(shape.value)}));
+            const size = attrs.pointSize orelse base_attrs.pointSize.?;
+            if (size.value != base_attrs.pointSize.?.value) try point_fields.append(allocator, try std.fmt.allocPrint(allocator, "s:{}", .{size.value}));
+            // These two start from nothing rather than from a default, so
+            // writing them down whenever they are set is what keeps them from
+            // reading back as null.
+            if (attrs.pointColor) |marker_color| try point_fields.append(allocator, try std.fmt.allocPrint(allocator, "c:{s}", .{@tagName(marker_color.value)}));
+            if (attrs.pointOpacity) |marker_opacity| try point_fields.append(allocator, try std.fmt.allocPrint(allocator, "o:{}", .{marker_opacity.value}));
+            try body.append(allocator, try std.fmt.allocPrint(allocator, "point:[{s}]", .{try std.mem.join(allocator, ", ", point_fields.items)}));
+        } else if (attrs.pointShape != null or attrs.pointSize != null) {
+            // No marker block was ever written, so the fields stay in the flat
+            // list a pt2d would use and the enable flag stays unset.
+            var flat_fields: std.ArrayList([]const u8) = .empty;
+            defer flat_fields.deinit(allocator);
+            const shape = attrs.pointShape orelse base_attrs.pointShape.?;
+            if (shape.value != base_attrs.pointShape.?.value) try flat_fields.append(allocator, try std.fmt.allocPrint(allocator, "sh:{s}", .{@tagName(shape.value)}));
+            const size = attrs.pointSize orelse base_attrs.pointSize.?;
+            if (size.value != base_attrs.pointSize.?.value) try flat_fields.append(allocator, try std.fmt.allocPrint(allocator, "s:{}", .{size.value}));
+            if (flat_fields.items.len > 0) try body.append(allocator, try std.fmt.allocPrint(allocator, "[{s}]", .{try std.mem.join(allocator, ", ", flat_fields.items)}));
+        }
+    } else {
+        if (style_type == .pt2d) {
+            const shape = attrs.pointShape orelse base_attrs.pointShape.?;
+            if (shape.value != base_attrs.pointShape.?.value) try body.append(allocator, try std.fmt.allocPrint(allocator, "sh:{s}", .{@tagName(shape.value)}));
+            const size = attrs.pointSize orelse base_attrs.pointSize.?;
+            if (size.value != base_attrs.pointSize.?.value) try body.append(allocator, try std.fmt.allocPrint(allocator, "s:{}", .{size.value}));
+            const color = attrs.lineColor orelse base_attrs.lineColor.?;
+            if (color.value != base_attrs.lineColor.?.value) try body.append(allocator, try std.fmt.allocPrint(allocator, "c:{s}", .{@tagName(color.value)}));
+            const opacity = attrs.lineOpacity orelse base_attrs.lineOpacity.?;
+            if (opacity.value != base_attrs.lineOpacity.?.value) try body.append(allocator, try std.fmt.allocPrint(allocator, "o:{}", .{opacity.value}));
+        } else {
+            const width = attrs.lineWidth orelse base_attrs.lineWidth.?;
+            if (width.reference != base_attrs.lineWidth.?.reference or width.value != base_attrs.lineWidth.?.value) try body.append(allocator, try std.fmt.allocPrint(allocator, "{s}:{}", .{ lineWidthTag(width.reference), width.value }));
+            const color = attrs.lineColor orelse base_attrs.lineColor.?;
+            if (color.value != base_attrs.lineColor.?.value) try body.append(allocator, try std.fmt.allocPrint(allocator, "c:{s}", .{@tagName(color.value)}));
+            const opacity = attrs.lineOpacity orelse base_attrs.lineOpacity.?;
+            if (opacity.value != base_attrs.lineOpacity.?.value) try body.append(allocator, try std.fmt.allocPrint(allocator, "o:{}", .{opacity.value}));
+            const cap = attrs.lineCap orelse base_attrs.lineCap.?;
+            if (cap.value != base_attrs.lineCap.?.value) try body.append(allocator, try std.fmt.allocPrint(allocator, "e:{s}", .{@tagName(cap.value)}));
+            const join = attrs.lineJoin orelse base_attrs.lineJoin.?;
+            if (join.value != base_attrs.lineJoin.?.value) try body.append(allocator, try std.fmt.allocPrint(allocator, "j:{s}", .{@tagName(join.value)}));
+        }
+
+        // A resolved style without dashing draws a solid line, so only a style that
+        // asked for some needs it written out, and `d:none` has to be kept as it
+        // turns dashing back off.
+        if (attrs.lineDashing) |dashing| {
+            if (dashing.onOff.len == 0) {
+                try body.append(allocator, try allocator.dupe(u8, "d:none"));
+            } else {
+                var dashes: std.ArrayList([]const u8) = .empty;
+                defer dashes.deinit(allocator);
+                for (dashing.onOff, 0..) |v, i| {
+                    if (i > 0) try dashes.append(allocator, try allocator.dupe(u8, ", "));
+                    try dashes.append(allocator, try std.fmt.allocPrint(allocator, "{}", .{v}));
+                }
+                try body.append(allocator, try std.fmt.allocPrint(allocator, "{s}:[{s}] {}", .{ dashingTag(dashing.reference), try std.mem.join(allocator, "", dashes.items), dashing.offset }));
+            }
         }
     }
 
@@ -1880,10 +2297,23 @@ pub fn serializeStyleMinimal(allocator: std.mem.Allocator, name: []const u8, sty
     errdefer out.deinit(allocator);
     const parts = try std.mem.join(allocator, " ", head.items);
     const attrs_text = try std.mem.join(allocator, ", ", body.items);
-    // An all-default style type needs no words of its own, so the space that
-    // would separate them from the attributes is dropped too.
-    const gap: []const u8 = if (head.items.len == 0) "" else " ";
-    try out.appendSlice(allocator, try std.fmt.allocPrint(allocator, "{s}:{{{s}{s}[{s}]}}", .{ name, parts, gap, attrs_text }));
+    if (style_type == .poly2d) {
+        // The sub-blocks bracket themselves, so there is no outer [] around
+        // them; the only space needed is the one between the head words and
+        // the first block, and only while there are both.
+        const core: []const u8 = if (head.items.len == 0)
+            attrs_text
+        else if (body.items.len == 0)
+            parts
+        else
+            try std.fmt.allocPrint(allocator, "{s} {s}", .{ parts, attrs_text });
+        try out.appendSlice(allocator, try std.fmt.allocPrint(allocator, "{s}:{{{s}}}", .{ name, core }));
+    } else {
+        // An all-default style type needs no words of its own, so the space that
+        // would separate them from the attributes is dropped too.
+        const gap: []const u8 = if (head.items.len == 0) "" else " ";
+        try out.appendSlice(allocator, try std.fmt.allocPrint(allocator, "{s}:{{{s}{s}[{s}]}}", .{ name, parts, gap, attrs_text }));
+    }
     return out.toOwnedSlice(allocator);
 }
 
@@ -1914,6 +2344,13 @@ test "serializeStyleMinimal saves a style that reads back the same" {
         "e0:{vec2d xy fixed last [d: none]}",
         "e0:{pt2d xy fixed last [sh: square, s: 5, c: green, o: 70]}",
         "e0:{pt2d xy fixed last [sh: cross, s: 20]}",
+        "e0:{poly2d}",
+        "e0:{poly2d line:[l: 10, c: blue, o: 60, e: round, j: round, d: [2, 3] 5], fill:[c: red, o: 40], point:[sh: square, s: 8, c: green, o: 90]}",
+        "e0:{poly2d polar origin all fill:[o: 0], point:[none]}",
+        "e0:{poly2d [sh: square, s: 20]}",
+        "e0:{poly2d line:[lO: 0, c: red]}",
+        "e0:{poly2d line:none fill:none}",
+        "e0:{poly2d point:[none, sh: square, s: 8, c: green]}",
     };
 
     for (cases) |case| {

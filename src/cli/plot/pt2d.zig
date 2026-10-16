@@ -52,6 +52,55 @@ pub fn resolvePointStyle(styles: anytype, mappings: anytype, row_idx: usize) ?Po
     };
 }
 
+/// Computes the on-screen marker center for an input point: polar → Cartesian
+/// when `coordinate_type == .polar`, then the plot transform, clamping plot Y
+/// to the `[min_y, max_y]` viewport (matching vec2d).
+///
+/// Example:
+/// ```
+/// const pos = markerPosition(.{ .x = 2, .y = 90 }, ox, oy, xs, ys, 0, 100, .polar);
+/// ```
+pub fn markerPosition(p: anytype, origin_x: f64, origin_y: f64, x_scale: f64, y_scale: f64, min_y: f64, max_y: f64, coordinate_type: anytype) struct { x: f64, y: f64 } {
+    var px = @as(f64, p.x);
+    var py = @as(f64, p.y);
+    if (coordinate_type == .polar) {
+        const angle_rad = @as(f64, p.y) * pi / 180.0;
+        px = @as(f64, p.x) * @cos(angle_rad);
+        py = @as(f64, p.x) * @sin(angle_rad);
+    }
+    const plot_x = origin_x + px * x_scale;
+    var plot_y = origin_y - py * y_scale;
+    if (plot_y < min_y) plot_y = min_y;
+    if (plot_y > max_y) plot_y = max_y;
+    return .{ .x = plot_x, .y = plot_y };
+}
+
+/// Builds a marker path (circle or square) of half-size `half` centered at
+/// `(plot_x, plot_y)` and fills it with the current source color.
+pub fn drawMarker(context: *z2d.Context, plot_x: f64, plot_y: f64, half: f64, shape: anytype) !void {
+    context.resetPath();
+    switch (shape) {
+        .circle => {
+            try context.arc(plot_x, plot_y, half, 0, 2 * pi);
+            try context.closePath();
+        },
+        .square => {
+            try context.moveTo(plot_x - half, plot_y - half);
+            try context.lineTo(plot_x + half, plot_y - half);
+            try context.lineTo(plot_x + half, plot_y + half);
+            try context.lineTo(plot_x - half, plot_y + half);
+            try context.closePath();
+        },
+    }
+    try context.fill();
+}
+
+/// Positions and draws a single marker for an input point.
+pub fn drawMarkerAt(context: *z2d.Context, p: anytype, origin_x: f64, origin_y: f64, x_scale: f64, y_scale: f64, min_y: f64, max_y: f64, coordinate_type: anytype, shape: anytype, half: f64) !void {
+    const pos = markerPosition(p, origin_x, origin_y, x_scale, y_scale, min_y, max_y, coordinate_type);
+    try drawMarker(context, pos.x, pos.y, half, shape);
+}
+
 /// Draws each point element of the given input row as a marker (circle or
 /// square) using the current source color. Converts polar coordinates
 /// `(r, phi)` to Cartesian when `coordinate_type == .polar`.
@@ -69,41 +118,14 @@ pub fn drawPoints(context: *z2d.Context, input_data: anytype, row_idx: usize, or
     const input_row = input_data.input[row_idx];
     const half: f64 = @as(f64, @floatFromInt(size)) / 2.0;
 
-    for (input_row.row) |elem| {
-        switch (elem) {
-            .point => |p| {
-                var px = @as(f64, p.x);
-                var py = @as(f64, p.y);
-                if (coordinate_type == .polar) {
-                    const angle_rad = @as(f64, p.y) * pi / 180.0;
-                    px = @as(f64, p.x) * @cos(angle_rad);
-                    py = @as(f64, p.x) * @sin(angle_rad);
-                }
-                const plot_x = origin_x + px * x_scale;
-                var plot_y = origin_y - py * y_scale;
-                if (plot_y < min_y) plot_y = min_y;
-                if (plot_y > max_y) plot_y = max_y;
-
-                context.resetPath();
-                switch (shape) {
-                    .circle => {
-                        try context.arc(plot_x, plot_y, half, 0, 2 * pi);
-                        try context.closePath();
-                    },
-                    .square => {
-                        try context.moveTo(plot_x - half, plot_y - half);
-                        try context.lineTo(plot_x + half, plot_y - half);
-                        try context.lineTo(plot_x + half, plot_y + half);
-                        try context.lineTo(plot_x - half, plot_y + half);
-                        try context.closePath();
-                    },
-                }
-                try context.fill();
-            },
-            .vector => {},
-            .vectors => {},
-        }
-    }
+    for (input_row.row) |elem| switch (elem) {
+        .point => |p| try drawMarkerAt(context, p, origin_x, origin_y, x_scale, y_scale, min_y, max_y, coordinate_type, shape, half),
+        .polygon => |rings| for (rings) |ring| {
+            for (ring) |p| try drawMarkerAt(context, p, origin_x, origin_y, x_scale, y_scale, min_y, max_y, coordinate_type, shape, half);
+        },
+        .vector => {},
+        .vectors => {},
+    };
 }
 
 /// Draws a marker at each explicit anchor point of an output transformation.
@@ -116,33 +138,7 @@ pub fn drawOutputPoints(context: *z2d.Context, ops: anytype, origin_x: f64, orig
     for (ops) |op| {
         if (op == .anchor and op.anchor.point == .point) {
             const p = op.anchor.point.point;
-            var px = @as(f64, p.x);
-            var py = @as(f64, p.y);
-            if (coordinate_type == .polar) {
-                const angle_rad = @as(f64, p.y) * pi / 180.0;
-                px = @as(f64, p.x) * @cos(angle_rad);
-                py = @as(f64, p.x) * @sin(angle_rad);
-            }
-            const plot_x = origin_x + px * x_scale;
-            var plot_y = origin_y - py * y_scale;
-            if (plot_y < min_y) plot_y = min_y;
-            if (plot_y > max_y) plot_y = max_y;
-
-            context.resetPath();
-            switch (shape) {
-                .circle => {
-                    try context.arc(plot_x, plot_y, half, 0, 2 * pi);
-                    try context.closePath();
-                },
-                .square => {
-                    try context.moveTo(plot_x - half, plot_y - half);
-                    try context.lineTo(plot_x + half, plot_y - half);
-                    try context.lineTo(plot_x + half, plot_y + half);
-                    try context.lineTo(plot_x - half, plot_y + half);
-                    try context.closePath();
-                },
-            }
-            try context.fill();
+            try drawMarkerAt(context, p, origin_x, origin_y, x_scale, y_scale, min_y, max_y, coordinate_type, shape, half);
         }
     }
 }

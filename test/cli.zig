@@ -1792,6 +1792,145 @@ test "zsat draw pt2d style --help" {
     try testing.expect(std.mem.containsAtLeast(u8, result.stdout, 1, "o:"));
 }
 
+test "zsat draw poly2d --help" {
+    defer cleanupOutputFiles();
+    const argv = &[_][]const u8{ zsat_path, "draw", "poly2d", "--help" };
+    var result = try cmdtest.run(std.testing.io, .{ .argv = argv });
+    defer result.deinit();
+
+    try testing.expectEqual(std.process.Child.Term{ .exited = 0 }, result.term);
+    try testing.expect(std.mem.containsAtLeast(u8, result.stdout, 1, "Polygons are an input format"));
+    try testing.expect(std.mem.containsAtLeast(u8, result.stdout, 1, "[[{(0,0)},{(1,0)},{(1,1)}]]"));
+    try testing.expect(std.mem.containsAtLeast(u8, result.stdout, 1, "xy"));
+    try testing.expect(std.mem.containsAtLeast(u8, result.stdout, 1, "polar"));
+    try testing.expect(std.mem.containsAtLeast(u8, result.stdout, 1, "(pt) -> pt"));
+    try testing.expect(std.mem.containsAtLeast(u8, result.stdout, 1, "poly2d style --help"));
+    try testing.expect(std.mem.containsAtLeast(u8, result.stdout, 1, "poly2d output --help"));
+}
+
+test "zsat draw poly2d style --help" {
+    defer cleanupOutputFiles();
+    const argv = &[_][]const u8{ zsat_path, "draw", "poly2d", "style", "--help" };
+    var result = try cmdtest.run(std.testing.io, .{ .argv = argv });
+    defer result.deinit();
+
+    try testing.expectEqual(std.process.Child.Term{ .exited = 0 }, result.term);
+    try testing.expect(std.mem.containsAtLeast(u8, result.stdout, 1, "Style definition syntax"));
+    try testing.expect(std.mem.containsAtLeast(u8, result.stdout, 1, "line:"));
+    try testing.expect(std.mem.containsAtLeast(u8, result.stdout, 1, "fill:"));
+    try testing.expect(std.mem.containsAtLeast(u8, result.stdout, 1, "point:"));
+    try testing.expect(std.mem.containsAtLeast(u8, result.stdout, 1, "grey"));
+    try testing.expect(std.mem.containsAtLeast(u8, result.stdout, 1, "circle"));
+    try testing.expect(std.mem.containsAtLeast(u8, result.stdout, 1, "square"));
+}
+
+test "zsat draw poly2d output --help" {
+    defer cleanupOutputFiles();
+    const argv = &[_][]const u8{ zsat_path, "draw", "poly2d", "output", "--help" };
+    var result = try cmdtest.run(std.testing.io, .{ .argv = argv });
+    defer result.deinit();
+
+    try testing.expectEqual(std.process.Child.Term{ .exited = 0 }, result.term);
+    try testing.expect(std.mem.containsAtLeast(u8, result.stdout, 1, "anchor POINT"));
+    try testing.expect(std.mem.containsAtLeast(u8, result.stdout, 1, "rotate"));
+    try testing.expect(std.mem.containsAtLeast(u8, result.stdout, 1, "mirror"));
+    try testing.expect(std.mem.containsAtLeast(u8, result.stdout, 1, "scale"));
+    try testing.expect(std.mem.containsAtLeast(u8, result.stdout, 1, "orthogonal"));
+    try testing.expect(std.mem.containsAtLeast(u8, result.stdout, 1, "rows are point-like"));
+    try testing.expect(std.mem.containsAtLeast(u8, result.stdout, 1, "point --help"));
+    try testing.expect(std.mem.containsAtLeast(u8, result.stdout, 1, "line --help"));
+}
+
+test "zsat draw with poly2d style" {
+    defer cleanupOutputFiles();
+    const argv = &[_][]const u8{ zsat_path, "draw", "--out", "/dev/null", "-s", "e0:{poly2d fill:[c:red, o:50]}", "-o", "(pt) -> pt" };
+    var result = try cmdtest.run(std.testing.io, .{ .argv = argv, .stdin = "[[{(0,0)},{(1,0)},{(1,1)}]]" });
+    defer result.deinit();
+
+    try testing.expectEqual(std.process.Child.Term{ .exited = 0 }, result.term);
+    try testing.expectEqual(@as(u8, 0), result.code);
+}
+
+test "zsat draw poly2d full style blocks" {
+    defer cleanupOutputFiles();
+    const argv = &[_][]const u8{ zsat_path, "draw", "--out", "/dev/null", "-s", "e0:{poly2d line:[c:black, e:round, j:round], fill:[c:grey, o:50], point:[sh:square, s:8, c:blue]}", "-o", "(pt) -> pt" };
+    var result = try cmdtest.run(std.testing.io, .{ .argv = argv, .stdin = "[[{(0,0)},{(1,0)},{(1,1)},{(0,1)}]]" });
+    defer result.deinit();
+
+    try testing.expectEqual(std.process.Child.Term{ .exited = 0 }, result.term);
+    try testing.expectEqual(@as(u8, 0), result.code);
+}
+
+test "zsat draw poly2d multi-ring row" {
+    defer cleanupOutputFiles();
+    const argv = &[_][]const u8{ zsat_path, "draw", "--out", "/dev/null", "-s", "e0:{poly2d fill:[c:green]}", "-o", "(pt) -> pt" };
+    var result = try cmdtest.run(std.testing.io, .{ .argv = argv, .stdin = "[[{(0,0)},{(1,0)},{(1,1)}],[{(2,2)},{(3,2)},{(3,3)}]]" });
+    defer result.deinit();
+
+    try testing.expectEqual(std.process.Child.Term{ .exited = 0 }, result.term);
+    try testing.expectEqual(@as(u8, 0), result.code);
+}
+
+test "zsat draw poly2d anchor transform" {
+    defer cleanupOutputFiles();
+    const argv = &[_][]const u8{ zsat_path, "draw", "--out", "/dev/null", "-s", "e0:{poly2d fill:[c:red]}", "-o", "(pt) -> (anchor {(1,2)}) pt" };
+    var result = try cmdtest.run(std.testing.io, .{ .argv = argv, .stdin = "[[{(0,0)},{(1,0)},{(1,1)}]]" });
+    defer result.deinit();
+
+    try testing.expectEqual(std.process.Child.Term{ .exited = 0 }, result.term);
+    try testing.expectEqual(@as(u8, 0), result.code);
+}
+
+test "zsat draw poly2d polar" {
+    defer cleanupOutputFiles();
+    const argv = &[_][]const u8{ zsat_path, "draw", "--out", "/dev/null", "-s", "e0:{poly2d polar fill:[c:blue]}", "-o", "(pt) -> pt" };
+    var result = try cmdtest.run(std.testing.io, .{ .argv = argv, .stdin = "[[{(1,0)},{(1,90)},{(0,0)}]]" });
+    defer result.deinit();
+
+    try testing.expectEqual(std.process.Child.Term{ .exited = 0 }, result.term);
+    try testing.expectEqual(@as(u8, 0), result.code);
+}
+
+test "zsat draw poly2d debug shows serialized style" {
+    defer cleanupOutputFiles();
+    const argv = &[_][]const u8{ zsat_path, "draw", "--out", "/dev/null", "--debug", "-s", "e0:{poly2d fill:[c:red, o:50], point:[sh:square, s:8]}" };
+    var result = try cmdtest.run(std.testing.io, .{ .argv = argv, .stdin = "[[{(0,0)},{(1,0)},{(1,1)}]]" });
+    defer result.deinit();
+
+    try testing.expectEqual(@as(u8, 0), result.code);
+    try testing.expect(std.mem.indexOf(u8, result.stdout, "poly2d xy fixed last [line:[") != null);
+    try testing.expect(std.mem.indexOf(u8, result.stdout, "fill:[c: red, o: 50]") != null);
+    try testing.expect(std.mem.indexOf(u8, result.stdout, "point:[sh:square, s:8") != null);
+}
+
+test "zsat draw poly2d implicit datum routes polygon rows" {
+    defer cleanupOutputFiles();
+    const argv = &[_][]const u8{ zsat_path, "draw", "--out", "/dev/null", "--debug", "-s", "p0:{pt2d [sh:circle, s:10]}, e0:{poly2d fill:[c:red]}, e1:{vec2d}" };
+    var result = try cmdtest.run(std.testing.io, .{ .argv = argv, .stdin = "{(0,0)}\n[[{(0,0)},{(1,0)}]]\n[[1,1]]" });
+    defer result.deinit();
+
+    try testing.expectEqual(@as(u8, 0), result.code);
+    try testing.expect(std.mem.indexOf(u8, result.stdout, "poly2d") != null);
+}
+
+test "zsat draw with malformed poly2d fill color" {
+    defer cleanupOutputFiles();
+    const argv = &[_][]const u8{ zsat_path, "draw", "--out", "/dev/null", "-s", "e0:{poly2d fill:[c:notacolor]}", "-o", "(pt) -> pt" };
+    var result = try cmdtest.run(std.testing.io, .{ .argv = argv, .stdin = "[[{(0,0)},{(1,0)},{(1,1)}]]" });
+    defer result.deinit();
+
+    try testing.expect(std.mem.containsAtLeast(u8, result.stderr, 1, "failed to parse styles"));
+}
+
+test "zsat draw with malformed poly2d point size" {
+    defer cleanupOutputFiles();
+    const argv = &[_][]const u8{ zsat_path, "draw", "--out", "/dev/null", "-s", "e0:{poly2d point:[s:abc]}", "-o", "(pt) -> pt" };
+    var result = try cmdtest.run(std.testing.io, .{ .argv = argv, .stdin = "[[{(0,0)},{(1,0)},{(1,1)}]]" });
+    defer result.deinit();
+
+    try testing.expect(std.mem.containsAtLeast(u8, result.stderr, 1, "failed to parse styles"));
+}
+
 test "zsat draw with pt2d style" {
     defer cleanupOutputFiles();
     const argv = &[_][]const u8{ zsat_path, "draw", "--out", "/dev/null", "-s", "e0:{pt2d [sh:circle, s:10]}", "-o", "(pt) -> pt" };
