@@ -1,6 +1,6 @@
 **Z**ig-based **S**cience plotting and **A**nimation command line **T**ool
 
-[![Zig Version](https://img.shields.io/badge/Zig_Version-0.16.0-orange.svg?logo=zig)](README.md)
+[![Zig Version](https://img.shields.io/badge/Zig_Version-0.17.1-orange.svg?logo=zig)](README.md)
 [![License: Apache 2.0](https://img.shields.io/badge/license-Apache%20License%202.0-blue)](LICENSE)
 [![Built by paweljakubas](https://img.shields.io/badge/Built%20by-@paweljakubas-blue)](https://github.com/paweljakubas)
 

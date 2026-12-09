@@ -1,35 +1,5 @@
 const std = @import("std");
 
-/// Zig 0.16 ships no build step for removing a directory tree, so `clean` brings
-/// its own. Deleting the cache root from inside the make phase is the point of
-/// the step, so it must not depend on any other step of this build.
-const RemoveDirTree = struct {
-    step: std.Build.Step,
-    lazy_path: std.Build.LazyPath,
-
-    fn create(b: *std.Build, lazy_path: std.Build.LazyPath) *RemoveDirTree {
-        const self = b.allocator.create(RemoveDirTree) catch @panic("OOM");
-        self.* = .{
-            .step = std.Build.Step.init(.{
-                .id = .custom,
-                .name = "remove directory tree",
-                .owner = b,
-                .makeFn = make,
-            }),
-            .lazy_path = lazy_path,
-        };
-        return self;
-    }
-
-    fn make(step: *std.Build.Step, options: std.Build.Step.MakeOptions) anyerror!void {
-        _ = options;
-        const self: *RemoveDirTree = @fieldParentPtr("step", step);
-        const b = step.owner;
-        const path = self.lazy_path.getPath3(b, step);
-        try path.root_dir.handle.deleteTree(b.graph.io, path.subPathOrDot());
-    }
-};
-
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
@@ -150,10 +120,7 @@ pub fn build(b: *std.Build) void {
 
         const run_cmd = b.addRunArtifact(exe);
         run_cmd.step.dependOn(&exe.step);
-
-        if (b.args) |args| {
-            run_cmd.addArgs(args);
-        }
+        run_cmd.addPassthruArgs();
 
         const run_step = b.step("run", "Run the app");
         run_step.dependOn(&run_cmd.step);
@@ -174,9 +141,13 @@ pub fn build(b: *std.Build) void {
         });
         const run_cli_tests = b.addRunArtifact(cli_test_exe);
         run_cli_tests.step.dependOn(&install_artifact.step);
+        // The install prefix is only resolved during the make phase in Zig 0.17,
+        // so the conventional default location is used to find the freshly
+        // installed binary for the CLI tests.
+        const bin_dir = "zig-out/bin";
         const original_path = b.graph.environ_map.get("PATH") orelse "";
         run_cli_tests.setEnvironmentVariable("PATH", b.fmt("{s}{c}{s}", .{
-            b.exe_dir,
+            bin_dir,
             std.fs.path.delimiter,
             original_path,
         }));
@@ -288,10 +259,13 @@ pub fn build(b: *std.Build) void {
     {
         const clean_step = b.step("clean", "Remove the build cache and the install prefix");
 
-        const cache_path: std.Build.LazyPath = .{ .cwd_relative = b.cache_root.path orelse "." };
-        clean_step.dependOn(&RemoveDirTree.create(b, cache_path).step);
-
-        const install_path: std.Build.LazyPath = .{ .cwd_relative = b.install_path };
-        clean_step.dependOn(&RemoveDirTree.create(b, install_path).step);
+        // Zig 0.17 no longer supports custom build steps, so the old
+        // directory-removal step cannot exist. The cache root and the install
+        // prefix are only resolved during the make phase, so the conventional
+        // default locations are removed instead.
+        const cache_dir = b.graph.environ_map.get("ZIG_LOCAL_CACHE_DIR") orelse ".zig-cache";
+        const rm = b.addSystemCommand(&.{ "rm", "-rf", cache_dir, "zig-out" });
+        rm.setCwd(b.path("."));
+        clean_step.dependOn(&rm.step);
     }
 }

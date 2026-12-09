@@ -35,7 +35,7 @@ pub const InkBox = struct {
 const Rasterizer = struct {
     alloc: std.mem.Allocator,
     surface: z2d.Surface,
-    font: *z2d.Font,
+    font: *z2d.font.Font,
     width: i32,
     height: i32,
     size: f64,
@@ -44,7 +44,7 @@ const Rasterizer = struct {
     /// expect to measure, so that ink touching an edge means a pathological
     /// font rather than a crop we caused. The canvas starts opaque white, so
     /// "not white" identifies ink without any compositing bookkeeping.
-    fn init(alloc: std.mem.Allocator, font: *z2d.Font, size: f64, len: usize) !Rasterizer {
+    fn init(alloc: std.mem.Allocator, font: *z2d.font.Font, size: f64, len: usize) !Rasterizer {
         const width: i32 = @as(i32, @intFromFloat(@as(f64, @ceil(size * @as(f64, @floatFromInt(len)) * 2.0)))) + 16;
         const height: i32 = @as(i32, @intFromFloat(@as(f64, @ceil(size * 2.0)))) + 16;
 
@@ -116,7 +116,10 @@ pub const Cache = struct {
     entries: std.StringHashMapUnmanaged(InkBox) = .empty,
     /// The one font in use. A figure resolves a single font, so holding one
     /// here keeps every measurement from re-reading the font file.
-    font: ?z2d.Font = null,
+    font: ?z2d.font.Font = null,
+    /// Owner of the font's backing buffer. z2d 0.13 split `Font` from its
+    /// owning `File`, so this must outlive `font`.
+    font_file: ?z2d.font.File = null,
     font_path: []const u8 = "",
     /// True when `font` borrows the embedded default's static memory, which
     /// must never be freed.
@@ -132,8 +135,8 @@ pub const Cache = struct {
         var it = self.entries.keyIterator();
         while (it.next()) |key| self.alloc.free(key.*);
         self.entries.deinit(self.alloc);
-        if (self.font) |*font| {
-            if (!self.font_builtin) font.deinit(self.alloc);
+        if (self.font_file) |*file| {
+            if (!self.font_builtin) file.deinit(self.alloc);
         }
     }
 
@@ -175,20 +178,45 @@ pub const Cache = struct {
     /// Loads `font_path` if it isn't the font already held. Returns null if
     /// the font is unavailable, in which case the caller falls back to the
     /// estimate.
-    fn loadFont(self: *Cache, io: std.Io, font_path: []const u8) ?*z2d.Font {
+    fn loadFont(self: *Cache, io: std.Io, font_path: []const u8) ?*z2d.font.Font {
         if (self.font != null and std.mem.eql(u8, self.font_path, font_path)) return &self.font.?;
         if (self.font_broken and std.mem.eql(u8, self.font_path, font_path)) return null;
-        if (self.font) |*font| {
+        if (self.font_file) |*file| {
             // The embedded default borrows static memory, so only heap-loaded
             // fonts may be freed.
-            if (!self.font_builtin) font.deinit(self.alloc);
+            if (!self.font_builtin) file.deinit(self.alloc);
         }
-        self.font_builtin = std.mem.eql(u8, font_path, default_font_path);
-        self.font = openFont(io, self.alloc, font_path) catch {
-            self.font_broken = true;
-            self.font_path = font_path;
-            return null;
-        };
+        self.font_file = null;
+        self.font = null;
+
+        const builtin = std.mem.eql(u8, font_path, default_font_path);
+        if (builtin) {
+            const file = z2d.font.File.loadBuffer(default_font_data) catch {
+                self.font_broken = true;
+                self.font_path = font_path;
+                return null;
+            };
+            self.font = file.loadFontIndex(0) catch {
+                self.font_broken = true;
+                self.font_path = font_path;
+                return null;
+            };
+            self.font_file = file;
+        } else {
+            var file = z2d.font.File.loadFile(io, self.alloc, font_path) catch {
+                self.font_broken = true;
+                self.font_path = font_path;
+                return null;
+            };
+            self.font = file.loadFontIndex(0) catch {
+                file.deinit(self.alloc);
+                self.font_broken = true;
+                self.font_path = font_path;
+                return null;
+            };
+            self.font_file = file;
+        }
+        self.font_builtin = builtin;
         self.font_broken = false;
         self.font_path = font_path;
         return &self.font.?;
@@ -197,23 +225,13 @@ pub const Cache = struct {
 
 /// The default font (Hack) is embedded so text renders identically everywhere
 /// instead of depending on a system font being installed. zsat resolves
-/// "default" to `default_font_path`, the sentinel below, and loads the data
-/// with `openFont`.
+/// "default" to `default_font_path`, the sentinel below, and loads the embedded
+/// bytes directly.
 pub const default_font_data: []const u8 = @embedFile("assets/Hack-Regular.ttf");
 
 /// Sentinel standing in for a filesystem path when the embedded font is used,
 /// so the cache and layout code keep treating fonts as path-keyed.
 pub const default_font_path = "<builtin:Hack-Regular>";
-
-/// Loads a font from `font_path`, resolving the sentinel to the embedded
-/// default. The buffer variant borrows `default_font_data`, so a returned
-/// buffer font must not be deinitialized.
-pub fn openFont(io: std.Io, alloc: std.mem.Allocator, font_path: []const u8) !z2d.Font {
-    if (std.mem.eql(u8, font_path, default_font_path)) {
-        return z2d.Font.loadBuffer(default_font_data);
-    }
-    return z2d.Font.loadFile(io, alloc, font_path);
-}
 
 /// Sets `context`'s font from `font_path`, resolving the sentinel to the
 /// embedded default. A load error is swallowed so callers can still draw the
@@ -241,11 +259,12 @@ test "ink box tracks the drawn glyphs for the default font" {
     try std.testing.expect(box.y0 > 0.0); // and grow downward from the origin
     try std.testing.expect(box.y1 > box.y0);
     try std.testing.expect(box.x1 > box.x0);
-    // Hack's digit ink runs 0.2578em to 1.0142em below the em box top, so the
-    // ink middle is 0.636em down -- not the 0.6em the old estimate assumed.
-    try std.testing.expectApproxEqAbs(0.2578 * 40, box.y0, 1.5);
-    try std.testing.expectApproxEqAbs(1.0142 * 40, box.y1, 1.5);
-    try std.testing.expectApproxEqAbs(0.6360 * 40, box.midY(), 1.5);
+    // z2d 0.13 anchors the origin at the ascender top rather than the em-box
+    // top, so Hack's digit ink runs about 0.025em to 0.775em below the origin,
+    // putting the ink middle at 0.4em -- not the 0.6em the old estimate assumed.
+    try std.testing.expectApproxEqAbs(0.025 * 40, box.y0, 1.5);
+    try std.testing.expectApproxEqAbs(0.775 * 40, box.y1, 1.5);
+    try std.testing.expectApproxEqAbs(0.400 * 40, box.midY(), 1.5);
 }
 
 test "a longer label measures wider than a single digit" {

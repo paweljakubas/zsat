@@ -28,7 +28,7 @@
 
     // Tracks the earliest Zig version that the package considers to be a
     // supported use case.
-    .minimum_zig_version = "0.16.0",
+    .minimum_zig_version = "0.17.1",
 
     // This field is optional.
     // Each dependency must either provide a `url` and `hash`, or a `path`.
@@ -37,30 +37,30 @@
     // internet connectivity.
     .dependencies = .{
         .zli = .{
-            .url = "git+https://github.com/xcaeser/zli#v5.1.1",
+            .url = "git+https://github.com/xcaeser/zli?ref=v5.1.1#1e30386af2d7a09bfe58e29114dec4131026fa42",
             .hash = "zli-5.1.1-LeUjpnIGAQDTYRwG83lLapga8go3ubhJ2vRk3zQZLqAg",
         },
         .mecha = .{
-            .url = "git+https://github.com/Hejsil/mecha#2e349ad906cf3995e0791a63aa4cd23a0b68eaa4",
-            .hash = "mecha-0.12.0-dVGaSNuLAQCE77UZV3DvpLe4MpHzgqgDBoMIqayuhNAV",
+            .url = "git+https://github.com/Hejsil/mecha#0b0d33f6337e33cc8201575f697ae8e3144fe496",
+            .hash = "mecha-0.12.0-dVGaSHmMAQABrkoOkesRpt3ogFTvC4I4ey6uWF0QBmvI",
         },
         .cmdtest = .{
-            .url = "git+https://github.com/pyk/cmdtest#0fef83df3d9fbdff5525ae1e7c35b410bf169c22",
-            .hash = "cmdtest-0.2.0-j--UprGwAACJXiCN8EYMr5MU94Y8RZXgNGwflqtKM55w",
+            .path = "vendor/cmdtest",
         },
         .z2d = .{
-            .url = "git+https://github.com/vancluever/z2d#v0.12.0",
-            .hash = "z2d-0.12.0-j5P_HsE8EQAuRulQMsEkrCevU85rTFl4JIOz7uJdCYA-",
+            .url = "git+https://github.com/vancluever/z2d?ref=v0.13.2#8787d71bac42d9aab00428ccb37a4fd453418761",
+            .hash = "z2d-0.13.2-j5P_HkkVFAAtOSQPRTS7wbZLbYs7oETRn7nUKSUwDjM_",
         },
         .zigimg = .{
-            .url = "git+https://github.com/zigimg/zigimg#zigimg_zig_0.16.0",
-            .hash = "zigimg-0.1.0-8_eo2oyaFwBZwJpmqPkCfVXWBrHcqbYwmrp1I6bTD3lI",
+            .url = "git+https://github.com/zigimg/zigimg?ref=zigimg_zig_0.17.0#f5fe07487dc17ab40e5daa38211e5782a23f4776",
+            .hash = "zigimg-0.1.0-8_eo2r1LGACI-MYWvYRGp6ZRgQFnecakzOrMZkkwbT42",
         },
     },
     .paths = .{
         "build.zig",
         "build.zig.zon",
         "src",
+        "vendor",
         // For example...
         //"LICENSE",
         //"README.md",

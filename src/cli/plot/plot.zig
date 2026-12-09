@@ -1184,7 +1184,7 @@ fn drawAxisOverlays(context: *z2d.Context, io: std.Io, metrics: *text_metrics.Ca
             const side_ext = if (label_is_above) tick_above_ext else tick_below_ext;
             const line_half: f64 = @as(f64, @floatFromInt(overlay.line.size)) * pixel_scale * 0.5;
             const clear_off: f64 = if (side_ext > 0.0) side_ext + spacing else line_half + spacing;
-            // With showText the top of the em box sits at y (glyphs grow
+            // With showText the top of the ascender sits at y (glyphs grow
             // downward), so above labels are placed on the negative local side
             // and below labels on the positive side.
             const y_local: f64 = if (label_is_above) -font_size else 0.0;
