@@ -2015,4 +2015,3 @@ test "colorNameToRGB" {
     try testing.expectEqual(@as(u8, 127), (colorNameToRGB(@as(TestColor, .coral))).g);
     try testing.expectEqual(@as(u8, 80), (colorNameToRGB(@as(TestColor, .coral))).b);
 }
-
