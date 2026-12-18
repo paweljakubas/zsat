@@ -9,6 +9,7 @@
 - [Adding text](#adding-text)
 - [Adding axis](#adding-axis)
 - [Point2d data and its characteristic](#point2d-data-and-its-characteristic)
+- [Polygon2d](#polygon2d)
 - [Persistent styles](#persistent-styles)
 - [Combination opportunities](#combination-opportunities)
 - [Exploring the tool through help](#exploring-the-tool-through-help)
@@ -981,6 +982,20 @@ printf '{(0,0), (1,0), (0,1), (1,1)}\n{(0.3,0.3),(0.33,0.45),(0.75,0.75)}\n[[1,0
 -o '(out1, out2, out3) -> (out1, s [[0.25, -0.25]] out2, a {(0,0)} out3)'
 ```
 <img src="fig58.png" width="332" style="border: 2px solid grey;">
+
+## Polygon2d
+
+Polygon 2D object is invoked from `pt2d` keyword and constructed from a sequence of points.
+
+```bash
+echo '[[{(0,0)},{(1,0)},{(1,1)}]]' | zsat draw -s 'e0:{poly2d}'
+```
+
+<img src="fig68.png" width="332" style="border: 2px solid grey;">
+
+If in a given line array we have more than one sequence of points then separate polygons will be plotted sharing the same style.
+
+
 
 ## Persistent styles
 
