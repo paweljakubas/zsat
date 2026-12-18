@@ -1001,6 +1001,30 @@ echo '[[{(0,0)},{(1,0)},{(1,1)}],[{(0,0.5)},{(0.5,1)},{(0,1)}]]' | zsat draw -s 
 
 <img src="fig69.png" width="332" style="border: 2px solid grey;">
 
+When one wants two distinct styles then this can be done as before
+
+```bash
+printf '[[{(0,0)},{(1,0)},{(1,1)}]]\n[[{(0,0.5)},{(0.5,1)},{(0,1)}]]\n' | zsat draw \
+-s 'e0:{poly2d}, e1:{poly2d fill:[c:aqua,o:70], line:[l:4,o:70]}'
+```
+<img src="fig70.png" width="332" style="border: 2px solid grey;">
+
+Now we can adopt transformations to selected objects
+
+```bash
+printf '[[{(0,0)},{(1,0)},{(1,1)}]]\n[[{(0,0.5)},{(0.5,1)},{(0,1)}]]\n' | zsat draw \
+-s 'e0:{poly2d}, e1:{poly2d fill:[c:aqua,o:70], line:[l:2,o:70]}' \
+-o '(pt,pt) -> (pt, (shift [[0.125,-0.125]]) pt)'
+```
+<img src="fig71.png" width="332" style="border: 2px solid grey;">
+
+```bash
+printf '[[{(0,0)},{(1,0)},{(1,1)}]]\n[[{(0,0.5)},{(0.5,1)},{(0,1)}]]\n' | zsat draw \
+-s 'e0:{poly2d}, e1:{poly2d fill:[c:aqua,o:70], line:[l:2,o:70]}' \
+-o '(pt,pt) -> (pt, (r [45 a (self)] & sh [[0.125,-0.125]]) pt)'
+```
+<img src="fig72.png" width="332" style="border: 2px solid grey;">
+
 
 ## Persistent styles
 
