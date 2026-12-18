@@ -995,6 +995,11 @@ echo '[[{(0,0)},{(1,0)},{(1,1)}]]' | zsat draw -s 'e0:{poly2d}'
 
 If in a given line array we have more than one sequence of points then separate polygons will be plotted sharing the same style.
 
+```bash
+echo '[[{(0,0)},{(1,0)},{(1,1)}],[{(0,0.5)},{(0.5,1)},{(0,1)}]]' | zsat draw -s 'e0:{poly2d}'
+```
+
+<img src="fig69.png" width="332" style="border: 2px solid grey;">
 
 
 ## Persistent styles
