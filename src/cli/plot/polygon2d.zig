@@ -92,7 +92,7 @@ fn rgbOf(c: anytype) Rgb {
 /// Defaults: grey fill at 75 opacity, no vertex markers. Markers are only
 /// resolved when the style explicitly enables the point block; their color and
 /// opacity fall back to the line color/opacity.
-pub fn resolvePolygon2d(allocator: std.mem.Allocator, style_defs: anytype, mappings: anytype, row_idx: usize, input_data: anytype) ?Polygon2d {
+pub fn resolvePolygon2d(allocator: std.mem.Allocator, style_defs: anytype, mappings: anytype, row_idx: usize, input_data: anytype) !?Polygon2d {
     const idx = styleIndexForRow(mappings, row_idx) orelse return null;
     if (idx >= style_defs.len) return null;
     const sv = style_defs[idx].styleValue;
@@ -103,7 +103,7 @@ pub fn resolvePolygon2d(allocator: std.mem.Allocator, style_defs: anytype, mappi
     var rings: ?[]const []const Point = null;
     for (input_data.input[row_idx].row) |elem| {
         switch (elem) {
-            .polygon => |src| rings = copyRings(allocator, src) catch return null,
+            .polygon => |src| rings = try copyRings(allocator, src),
             else => {},
         }
     }
@@ -146,42 +146,6 @@ pub fn resolvePolygon2d(allocator: std.mem.Allocator, style_defs: anytype, mappi
     return .{ .rings = polys, .fill = fill, .point = point };
 }
 
-/// Rebuilds the ring layout from a flattened output op list: `processPointRowAnchors`
-/// emits one explicit-point anchor per polygon vertex, in ring order, so the
-/// ring boundaries must be recovered from the template.
-///
-/// Returns `null` when the number of explicit-point anchors does not match the
-/// template's total vertex count (e.g. no transformation was applied), letting
-/// the caller fall back to the raw rings.
-pub fn rebuildRings(allocator: std.mem.Allocator, ops: anytype, template: []const []const Point) ?[]const []const Point {
-    var total: usize = 0;
-    for (template) |ring| total += ring.len;
-    if (total == 0) return null;
-
-    var anchors: usize = 0;
-    for (ops) |op| {
-        if (op == .anchor and op.anchor.point == .point) anchors += 1;
-    }
-    if (anchors != total) return null;
-
-    const out = allocator.alloc([]const Point, template.len) catch return null;
-    var next: usize = 0;
-    for (template, 0..) |ring, i| {
-        const pts = allocator.alloc(Point, ring.len) catch return null;
-        for (0..ring.len) |j| {
-            while (next < ops.len and !(ops[next] == .anchor and ops[next].anchor.point == .point)) {
-                next += 1;
-            }
-            if (next >= ops.len) return null;
-            const p = ops[next].anchor.point.point;
-            pts[j] = .{ .x = p.x, .y = p.y };
-            next += 1;
-        }
-        out[i] = pts;
-    }
-    return out;
-}
-
 fn premultiply(rgb: Rgb, opacity: u8) [4]u8 {
     const alpha: u16 = @as(u16, opacity) * 255 / 100;
     const a: u8 = @intCast(alpha);
@@ -191,7 +155,7 @@ fn premultiply(rgb: Rgb, opacity: u8) [4]u8 {
     return .{ r, g, b, a };
 }
 
-fn buildRingPath(context: *z2d.Context, ring: []const Point, origin_x: f64, origin_y: f64, x_scale: f64, y_scale: f64, min_y: f64, max_y: f64, coordinate_type: anytype) !void {
+fn buildRingPath(context: *z2d.Context, ring: anytype, origin_x: f64, origin_y: f64, x_scale: f64, y_scale: f64, min_y: f64, max_y: f64, coordinate_type: anytype) !void {
     context.resetPath();
     for (ring, 0..) |p, i| {
         const pos = pt2d.markerPosition(p, origin_x, origin_y, x_scale, y_scale, min_y, max_y, coordinate_type);
@@ -209,7 +173,7 @@ fn buildRingPath(context: *z2d.Context, ring: []const Point, origin_x: f64, orig
 /// the same transform as pt2d markers (polar-aware, Y clamped to the viewport).
 ///
 /// `pixel_scale` converts the marker's pixel size into output pixels.
-pub fn drawPolygon2d(context: *z2d.Context, rings: []const []const Point, origin_x: f64, origin_y: f64, x_scale: f64, y_scale: f64, min_y: f64, max_y: f64, coordinate_type: anytype, stroke: Stroke, fill: FillStyle, point: ?PointStyle, pixel_scale: f64) !void {
+pub fn drawPolygon2d(context: *z2d.Context, rings: anytype, origin_x: f64, origin_y: f64, x_scale: f64, y_scale: f64, min_y: f64, max_y: f64, coordinate_type: anytype, stroke: Stroke, fill: FillStyle, point: ?PointStyle, pixel_scale: f64) !void {
     if (fill.opacity > 0) {
         const c = premultiply(fill.rgb, fill.opacity);
         context.setSourceToPixel(.{ .rgba = .{ .r = c[0], .g = c[1], .b = c[2], .a = c[3] } });
@@ -431,7 +395,7 @@ test "resolvePolygon2d defaults" {
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
 
-    const pg = resolvePolygon2d(arena.allocator(), &style_defs, &mappings, 0, &input_data).?;
+    const pg = (try resolvePolygon2d(arena.allocator(), &style_defs, &mappings, 0, &input_data)).?;
     try testing.expectEqual(@as(usize, 1), pg.rings.len);
     try testing.expectEqual(@as(usize, 3), pg.rings[0].len);
     try testing.expectEqual(@as(f32, 1), pg.rings[0][2].x);
@@ -470,7 +434,7 @@ test "resolvePolygon2d point fallbacks" {
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
 
-    const pg = resolvePolygon2d(arena.allocator(), &style_defs, &mappings, 0, &input_data).?;
+    const pg = (try resolvePolygon2d(arena.allocator(), &style_defs, &mappings, 0, &input_data)).?;
     // fill color/opacity come from the fill block
     try testing.expectEqual(@as(u8, 255), pg.fill.rgb.r);
     try testing.expectEqual(@as(u8, 50), pg.fill.opacity);
@@ -503,35 +467,6 @@ test "resolvePolygon2d skips non-poly2d and empty rows" {
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
 
-    try testing.expect(resolvePolygon2d(arena.allocator(), &style_defs, &mappings, 0, &input_data) == null);
-    try testing.expect(resolvePolygon2d(arena.allocator(), &style_defs, &mappings, 9, &input_data) == null);
-}
-
-test "rebuildRings" {
-    const TestPoint = struct { x: f32, y: f32 };
-    const AnchorPoint = union(enum) { point: TestPoint, other: void };
-    const Anchor = struct { point: AnchorPoint };
-    const Op = union(enum) { anchor: Anchor, none: void };
-
-    const ring = [_]Point{ .{ .x = 0, .y = 0 }, .{ .x = 1, .y = 0 } };
-    const template = [_][]const Point{&ring};
-
-    var arena = std.heap.ArenaAllocator.init(testing.allocator);
-    defer arena.deinit();
-
-    // No explicit-point anchors -> count mismatch -> null
-    try testing.expect(rebuildRings(arena.allocator(), &[0]Op{}, &template) == null);
-
-    // One anchor per vertex -> rebuilt from the op coordinates
-    const ops = [_]Op{
-        .{ .anchor = .{ .point = .{ .point = .{ .x = 5, .y = 6 } } } },
-        .{ .anchor = .{ .point = .{ .point = .{ .x = 7, .y = 8 } } } },
-    };
-    const rebuilt = rebuildRings(arena.allocator(), &ops, &template).?;
-    try testing.expectEqual(@as(usize, 1), rebuilt.len);
-    try testing.expectEqual(@as(usize, 2), rebuilt[0].len);
-    try testing.expectEqual(@as(f32, 5), rebuilt[0][0].x);
-    try testing.expectEqual(@as(f32, 6), rebuilt[0][0].y);
-    try testing.expectEqual(@as(f32, 7), rebuilt[0][1].x);
-    try testing.expectEqual(@as(f32, 8), rebuilt[0][1].y);
+    try testing.expect((try resolvePolygon2d(arena.allocator(), &style_defs, &mappings, 0, &input_data)) == null);
+    try testing.expect((try resolvePolygon2d(arena.allocator(), &style_defs, &mappings, 9, &input_data)) == null);
 }

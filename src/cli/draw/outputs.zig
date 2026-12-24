@@ -1587,11 +1587,20 @@ pub const PoweredCompose = struct {
     compose: Compose,
 };
 
+/// One drawable polygon state. `rings` preserves the input ring boundaries;
+/// operations such as `center` may replace them with a single one-point ring.
+pub const PolygonStep = struct {
+    rings: []const []const inputs.Point,
+};
+
 pub const OutputTransformationPair = struct {
     outputName: []const u8,
     operation: Compose,
     composite: ?Composite = null,
     power: ?u32 = null,
+    /// Explicit polygon geometry corresponding to `operation.ops`. Keeping this
+    /// beside the generic anchors avoids reconstructing rings by counting them.
+    polygonSteps: ?[]const PolygonStep = null,
 };
 
 const outputNameStrParser = mecha.many(outputCharacterParser, .{ .collect = true, .min = 1 }).asStr();
@@ -2559,6 +2568,198 @@ test "toExplicitPoint pt2d shift translates all points" {
     try testing.expectApproxEqAbs(@as(f32, 1.5), op2.anchor.point.point.y, 0.0001);
 }
 
+fn transformPolygonForTest(
+    allocator: std.mem.Allocator,
+    inp: inputs.Inputs,
+    output_text: []const u8,
+    orientation: CoordinateOrientation,
+    plot_steps: PlotSteps,
+) !OutputTransformationPair {
+    const parsed = try connectionParser.parse(allocator, output_text);
+    const validated = try validateConnection(allocator, @intCast(parsed.value.ok.outputs.len), parsed.value.ok);
+    const transformed = try toExplicitPoint(allocator, inp, validated, orientation, plot_steps, 0, .xy);
+    return transformed.transformationPairs[0];
+}
+
+fn expectPolygonPoint(expected: inputs.Point, actual: inputs.Point) !void {
+    try testing.expectApproxEqAbs(expected.x, actual.x, 0.0001);
+    try testing.expectApproxEqAbs(expected.y, actual.y, 0.0001);
+}
+
+test "poly2d identity and shift preserve multi-ring output steps" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+
+    const ring_a = [_]inputs.Point{ .{ .x = 0, .y = 0 }, .{ .x = 1, .y = 0 }, .{ .x = 0, .y = 1 } };
+    const ring_b = [_]inputs.Point{ .{ .x = 2, .y = 2 }, .{ .x = 3, .y = 2 } };
+    const rings = [_][]const inputs.Point{ &ring_a, &ring_b };
+    const row = inputs.InputElementRow{ .row = &[1]inputs.InputElement{.{ .polygon = &rings }} };
+    const inp = inputs.Inputs{ .input = &[1]inputs.InputElementRow{row} };
+
+    const identity = try transformPolygonForTest(a, inp, "(pt) -> pt", .fixed, .last);
+    const identity_steps = identity.polygonSteps.?;
+    try testing.expectEqual(@as(usize, 1), identity_steps.len);
+    try testing.expectEqual(@as(usize, 2), identity_steps[0].rings.len);
+    try testing.expectEqual(@as(usize, 3), identity_steps[0].rings[0].len);
+    try testing.expectEqual(@as(usize, 2), identity_steps[0].rings[1].len);
+    try expectPolygonPoint(.{ .x = 0, .y = 1 }, identity_steps[0].rings[0][2]);
+    try expectPolygonPoint(.{ .x = 3, .y = 2 }, identity_steps[0].rings[1][1]);
+
+    const shifted = try transformPolygonForTest(a, inp, "(pt) -> (sh [[0.5,-1]]) pt", .fixed, .last);
+    const shifted_steps = shifted.polygonSteps.?;
+    try testing.expectEqual(@as(usize, 1), shifted_steps.len);
+    try testing.expectEqual(@as(usize, 5), shifted.operation.ops.len);
+    try testing.expectEqual(@as(usize, 3), shifted_steps[0].rings[0].len);
+    try testing.expectEqual(@as(usize, 2), shifted_steps[0].rings[1].len);
+    try expectPolygonPoint(.{ .x = 0.5, .y = -1 }, shifted_steps[0].rings[0][0]);
+    try expectPolygonPoint(.{ .x = 1.5, .y = -1 }, shifted_steps[0].rings[0][1]);
+    try expectPolygonPoint(.{ .x = 0.5, .y = 0 }, shifted_steps[0].rings[0][2]);
+    try expectPolygonPoint(.{ .x = 2.5, .y = 1 }, shifted_steps[0].rings[1][0]);
+    try expectPolygonPoint(.{ .x = 3.5, .y = 1 }, shifted_steps[0].rings[1][1]);
+}
+
+test "poly2d all retains original and transformed ring states" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+
+    const ring_a = [_]inputs.Point{ .{ .x = 0, .y = 0 }, .{ .x = 1, .y = 0 }, .{ .x = 0, .y = 1 } };
+    const ring_b = [_]inputs.Point{ .{ .x = 2, .y = 2 }, .{ .x = 3, .y = 2 } };
+    const rings = [_][]const inputs.Point{ &ring_a, &ring_b };
+    const row = inputs.InputElementRow{ .row = &[1]inputs.InputElement{.{ .polygon = &rings }} };
+    const inp = inputs.Inputs{ .input = &[1]inputs.InputElementRow{row} };
+
+    const result = try transformPolygonForTest(a, inp, "(pt) -> (sh [[0.5,-1]]) pt", .fixed, .all);
+    const steps = result.polygonSteps.?;
+    try testing.expectEqual(@as(usize, 2), steps.len);
+    try testing.expectEqual(@as(usize, 10), result.operation.ops.len);
+    try testing.expectEqual(@as(usize, 2), steps[0].rings.len);
+    try testing.expectEqual(@as(usize, 2), steps[1].rings.len);
+    try expectPolygonPoint(.{ .x = 0, .y = 0 }, steps[0].rings[0][0]);
+    try expectPolygonPoint(.{ .x = 3, .y = 2 }, steps[0].rings[1][1]);
+    try expectPolygonPoint(.{ .x = 0.5, .y = -1 }, steps[1].rings[0][0]);
+    try expectPolygonPoint(.{ .x = 3.5, .y = 1 }, steps[1].rings[1][1]);
+}
+
+test "poly2d center retains a one-point polygon instead of raw rings" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+
+    const ring_a = [_]inputs.Point{ .{ .x = 0, .y = 0 }, .{ .x = 1, .y = 0 }, .{ .x = 0, .y = 1 } };
+    const ring_b = [_]inputs.Point{ .{ .x = 2, .y = 2 }, .{ .x = 3, .y = 2 } };
+    const rings = [_][]const inputs.Point{ &ring_a, &ring_b };
+    const row = inputs.InputElementRow{ .row = &[1]inputs.InputElement{.{ .polygon = &rings }} };
+    const inp = inputs.Inputs{ .input = &[1]inputs.InputElementRow{row} };
+
+    const last = try transformPolygonForTest(a, inp, "(pt) -> (c) pt", .fixed, .last);
+    const last_steps = last.polygonSteps.?;
+    try testing.expectEqual(@as(usize, 1), last_steps.len);
+    try testing.expectEqual(@as(usize, 1), last_steps[0].rings.len);
+    try testing.expectEqual(@as(usize, 1), last_steps[0].rings[0].len);
+    try expectPolygonPoint(.{ .x = 1.2, .y = 1.0 }, last_steps[0].rings[0][0]);
+
+    const all = try transformPolygonForTest(a, inp, "(pt) -> (c) pt", .fixed, .all);
+    const all_steps = all.polygonSteps.?;
+    try testing.expectEqual(@as(usize, 2), all_steps.len);
+    try testing.expectEqual(@as(usize, 2), all_steps[0].rings.len);
+    try testing.expectEqual(@as(usize, 3), all_steps[0].rings[0].len);
+    try testing.expectEqual(@as(usize, 1), all_steps[1].rings.len);
+    try testing.expectEqual(@as(usize, 1), all_steps[1].rings[0].len);
+    try expectPolygonPoint(.{ .x = 0, .y = 0 }, all_steps[0].rings[0][0]);
+    try expectPolygonPoint(.{ .x = 1.2, .y = 1.0 }, all_steps[1].rings[0][0]);
+}
+
+test "poly2d pure anchors preserve rings in every orientation" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+
+    const ring = [_]inputs.Point{ .{ .x = 0, .y = 0 }, .{ .x = 1, .y = 0 }, .{ .x = 0, .y = 1 } };
+    const rings = [_][]const inputs.Point{&ring};
+    const row = inputs.InputElementRow{ .row = &[1]inputs.InputElement{.{ .polygon = &rings }} };
+    const inp = inputs.Inputs{ .input = &[1]inputs.InputElementRow{row} };
+
+    for ([_]CoordinateOrientation{ .fixed, .origin, .coord }) |orientation| {
+        const result = try transformPolygonForTest(a, inp, "(pt) -> (a {(2,3)}) pt", orientation, .last);
+        const steps = result.polygonSteps.?;
+        try testing.expectEqual(@as(usize, 1), steps.len);
+        try testing.expectEqual(@as(usize, 1), steps[0].rings.len);
+        try testing.expectEqual(@as(usize, 3), steps[0].rings[0].len);
+        try expectPolygonPoint(.{ .x = 5.0 / 3.0, .y = 8.0 / 3.0 }, steps[0].rings[0][0]);
+        try expectPolygonPoint(.{ .x = 8.0 / 3.0, .y = 8.0 / 3.0 }, steps[0].rings[0][1]);
+        try expectPolygonPoint(.{ .x = 5.0 / 3.0, .y = 11.0 / 3.0 }, steps[0].rings[0][2]);
+    }
+
+    const all = try transformPolygonForTest(a, inp, "(pt) -> (a {(2,3)}) pt", .fixed, .all);
+    try testing.expectEqual(@as(usize, 2), all.polygonSteps.?.len);
+    try testing.expectEqual(@as(usize, 6), all.operation.ops.len);
+}
+
+test "poly2d composite steps may have different ring shapes" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+
+    const ring_a = [_]inputs.Point{ .{ .x = 0, .y = 0 }, .{ .x = 1, .y = 0 }, .{ .x = 0, .y = 1 } };
+    const ring_b = [_]inputs.Point{ .{ .x = 2, .y = 2 }, .{ .x = 3, .y = 2 } };
+    const rings = [_][]const inputs.Point{ &ring_a, &ring_b };
+    const row = inputs.InputElementRow{ .row = &[1]inputs.InputElement{.{ .polygon = &rings }} };
+    const inp = inputs.Inputs{ .input = &[1]inputs.InputElementRow{row} };
+
+    const result = try transformPolygonForTest(a, inp, "(pt) -> (((c) with (sh [[1,0]])) pt)", .fixed, .last);
+    const steps = result.polygonSteps.?;
+    try testing.expectEqual(@as(usize, 2), steps.len);
+    try testing.expectEqual(@as(usize, 6), result.operation.ops.len);
+    try testing.expectEqual(@as(usize, 1), steps[0].rings.len);
+    try testing.expectEqual(@as(usize, 1), steps[0].rings[0].len);
+    try expectPolygonPoint(.{ .x = 1.2, .y = 1.0 }, steps[0].rings[0][0]);
+    try testing.expectEqual(@as(usize, 2), steps[1].rings.len);
+    try expectPolygonPoint(.{ .x = 1, .y = 0 }, steps[1].rings[0][0]);
+    try expectPolygonPoint(.{ .x = 4, .y = 2 }, steps[1].rings[1][1]);
+}
+
+test "poly2d rotate mirror and power preserve ring membership" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+
+    const ring_a = [_]inputs.Point{ .{ .x = 0, .y = 0 }, .{ .x = 1, .y = 0 }, .{ .x = 0, .y = 1 } };
+    const ring_b = [_]inputs.Point{ .{ .x = 2, .y = 2 }, .{ .x = 3, .y = 2 } };
+    const rings = [_][]const inputs.Point{ &ring_a, &ring_b };
+    const row = inputs.InputElementRow{ .row = &[1]inputs.InputElement{.{ .polygon = &rings }} };
+    const inp = inputs.Inputs{ .input = &[1]inputs.InputElementRow{row} };
+
+    const rotated = try transformPolygonForTest(a, inp, "(pt) -> (r [90 a {(0,0)}]) pt", .fixed, .last);
+    const rotated_steps = rotated.polygonSteps.?;
+    try testing.expectEqual(@as(usize, 1), rotated_steps.len);
+    try testing.expectEqual(@as(usize, 2), rotated_steps[0].rings.len);
+    try expectPolygonPoint(.{ .x = 0, .y = 0 }, rotated_steps[0].rings[0][0]);
+    try expectPolygonPoint(.{ .x = 0, .y = 1 }, rotated_steps[0].rings[0][1]);
+    try expectPolygonPoint(.{ .x = -1, .y = 0 }, rotated_steps[0].rings[0][2]);
+    try expectPolygonPoint(.{ .x = -2, .y = 2 }, rotated_steps[0].rings[1][0]);
+    try expectPolygonPoint(.{ .x = -2, .y = 3 }, rotated_steps[0].rings[1][1]);
+
+    const mirrored = try transformPolygonForTest(a, inp, "(pt) -> (m (y=x)) pt", .fixed, .last);
+    const mirrored_steps = mirrored.polygonSteps.?;
+    try testing.expectEqual(@as(usize, 2), mirrored_steps[0].rings.len);
+    try expectPolygonPoint(.{ .x = 0, .y = 0 }, mirrored_steps[0].rings[0][0]);
+    try expectPolygonPoint(.{ .x = 0, .y = 1 }, mirrored_steps[0].rings[0][1]);
+    try expectPolygonPoint(.{ .x = 1, .y = 0 }, mirrored_steps[0].rings[0][2]);
+    try expectPolygonPoint(.{ .x = 2, .y = 2 }, mirrored_steps[0].rings[1][0]);
+    try expectPolygonPoint(.{ .x = 2, .y = 3 }, mirrored_steps[0].rings[1][1]);
+
+    const powered = try transformPolygonForTest(a, inp, "(pt) -> ((sh [[1,0]])^:2) pt", .fixed, .last);
+    const powered_steps = powered.polygonSteps.?;
+    try testing.expectEqual(@as(usize, 2), powered_steps[0].rings.len);
+    try expectPolygonPoint(.{ .x = 2, .y = 0 }, powered_steps[0].rings[0][0]);
+    try expectPolygonPoint(.{ .x = 3, .y = 0 }, powered_steps[0].rings[0][1]);
+    try expectPolygonPoint(.{ .x = 2, .y = 1 }, powered_steps[0].rings[0][2]);
+    try expectPolygonPoint(.{ .x = 4, .y = 2 }, powered_steps[0].rings[1][0]);
+    try expectPolygonPoint(.{ .x = 5, .y = 2 }, powered_steps[0].rings[1][1]);
+}
+
 test "connectionParser with text items" {
     var arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
     defer arena.deinit();
@@ -2814,6 +3015,7 @@ pub const OutputError = error{
 
 pub const ToExplicitPointError = error{
     CannotDetermineExplicitPoint,
+    PolygonOutputShapeUnsupported,
     OutOfMemory,
 };
 
@@ -3649,6 +3851,81 @@ test "flattenPolylinesToOps" {
     // polylines should be freed by flattenPolylinesToOps — don't free them here
 }
 
+/// Returns the ring template for rows consisting of exactly one polygon group.
+/// Other layouts retain their generic point behavior but do not claim to have a
+/// single unambiguous polygon template.
+fn polygonTemplate(inp: inputs.Inputs, idx: usize) ?[]const []const inputs.Point {
+    if (idx >= inp.input.len) return null;
+    var template: ?[]const []const inputs.Point = null;
+    for (inp.input[idx].row) |elem| {
+        switch (elem) {
+            .polygon => |rings| {
+                if (template != null) return null;
+                template = rings;
+            },
+            else => return null,
+        }
+    }
+    return template;
+}
+
+fn rawPolygonSteps(allocator: std.mem.Allocator, inp: inputs.Inputs, idx: usize) ToExplicitPointError!?[]const PolygonStep {
+    const template = polygonTemplate(inp, idx) orelse return null;
+    const steps = try allocator.alloc(PolygonStep, 1);
+    steps[0] = .{ .rings = template };
+    return steps;
+}
+
+/// Copies each transformed polyline into explicit polygon steps before the
+/// generic flattener releases it. Full-size polylines use the original ring
+/// lengths; a one-point result (notably `center`) becomes one one-point ring.
+fn polygonStepsFromPolylines(
+    allocator: std.mem.Allocator,
+    polylines: [][]inputs.Point,
+    poly_count: usize,
+    inp: inputs.Inputs,
+    idx: usize,
+) ToExplicitPointError!?[]const PolygonStep {
+    const template = polygonTemplate(inp, idx) orelse return null;
+    var total_points: usize = 0;
+    for (template) |ring| total_points += ring.len;
+
+    const steps = try allocator.alloc(PolygonStep, poly_count);
+    for (0..poly_count) |step_idx| {
+        const poly = polylines[step_idx];
+        if (poly.len == total_points) {
+            const rings = try allocator.alloc([]const inputs.Point, template.len);
+            var offset: usize = 0;
+            for (template, 0..) |ring, ring_idx| {
+                rings[ring_idx] = try allocator.dupe(inputs.Point, poly[offset .. offset + ring.len]);
+                offset += ring.len;
+            }
+            steps[step_idx] = .{ .rings = rings };
+        } else if (poly.len == 1) {
+            const rings = try allocator.alloc([]const inputs.Point, 1);
+            rings[0] = try allocator.dupe(inputs.Point, poly);
+            steps[step_idx] = .{ .rings = rings };
+        } else {
+            return ToExplicitPointError.PolygonOutputShapeUnsupported;
+        }
+    }
+    return steps;
+}
+
+fn flattenPolylinesForInput(
+    allocator: std.mem.Allocator,
+    polylines: [][]inputs.Point,
+    poly_count: usize,
+    output_name: []const u8,
+    inp: inputs.Inputs,
+    idx: usize,
+) ToExplicitPointError!OutputTransformationPair {
+    const polygon_steps = try polygonStepsFromPolylines(allocator, polylines, poly_count, inp, idx);
+    var pair = try flattenPolylinesToOps(allocator, polylines, poly_count, output_name);
+    pair.polygonSteps = polygon_steps;
+    return pair;
+}
+
 /// Flattens processed polylines back into a sequence of anchor ops and frees the polylines.
 /// Each polyline point becomes a separate anchor operation.
 ///
@@ -4481,7 +4758,7 @@ test "processOriginFixed" {
     const inp = inputs.Inputs{ .input = &[1]inputs.InputElementRow{row} };
 
     // Fixed mode: anchors [(1,1), (2,2)] -> begin=(1,1), end=(2,2); begin=(2,2), end=(3,3)
-    const res = try processOriginFixed(a, validated, inp, .fixed, .xy);
+    const res = try processOriginFixed(a, validated, inp, .fixed, .xy, .last);
     try testing.expectEqual(@as(usize, 1), res.transformationPairs.len);
     try testing.expectEqual(@as(usize, 4), res.transformationPairs[0].operation.ops.len);
     try testing.expectEqual(@as(f32, 1.0), res.transformationPairs[0].operation.ops[0].anchor.point.point.x);
@@ -4490,7 +4767,7 @@ test "processOriginFixed" {
     try testing.expectEqual(@as(f32, 3.0), res.transformationPairs[0].operation.ops[3].anchor.point.point.x);
 
     // Origin mode: begin=(1,1), end=(2,2); origin=(1,1), begin=(1+2,1+2)=(3,3), end=(4,4)
-    const res2 = try processOriginFixed(a, validated, inp, .origin, .xy);
+    const res2 = try processOriginFixed(a, validated, inp, .origin, .xy, .last);
     try testing.expectEqual(@as(usize, 4), res2.transformationPairs[0].operation.ops.len);
     try testing.expectEqual(@as(f32, 1.0), res2.transformationPairs[0].operation.ops[0].anchor.point.point.x);
     try testing.expectEqual(@as(f32, 2.0), res2.transformationPairs[0].operation.ops[1].anchor.point.point.x);
@@ -4666,36 +4943,40 @@ fn translatePolylineToPoint(allocator: std.mem.Allocator, poly: []const inputs.P
     return result;
 }
 
-/// Processes anchors for a point row (pt2d): translates the input point set so
-/// its centroid lands on each anchor in application order, preserving internal
-/// distances and orientation. A single point moves exactly onto its anchor.
-/// Returns a new ops array with one anchor per translated point.
-fn processPointRowAnchors(allocator: std.mem.Allocator, inp: inputs.Inputs, idx: usize, pair: OutputTransformationPair, coordinate_type: CoordinateType, orientation: CoordinateOrientation) ToExplicitPointError!OutputTransformationPair {
+/// Processes anchors for a point row: translates the input point set so its
+/// centroid lands on each anchor in application order, preserving internal
+/// distances and orientation. Polygon rows also retain explicit ring steps;
+/// their `all` mode keeps the original and final states.
+fn processPointRowAnchors(allocator: std.mem.Allocator, inp: inputs.Inputs, idx: usize, pair: OutputTransformationPair, coordinate_type: CoordinateType, orientation: CoordinateOrientation, plot_steps: PlotSteps) ToExplicitPointError!OutputTransformationPair {
     const anchors = try collectAnchorsReversed(allocator, pair.operation.ops);
     defer allocator.free(anchors);
-    if (anchors.len == 0) return pair;
+    if (anchors.len == 0) {
+        var result = pair;
+        result.polygonSteps = try rawPolygonSteps(allocator, inp, idx);
+        return result;
+    }
 
     const vectors = try collectVectors(allocator, inp, idx, coordinate_type, orientation);
     defer allocator.free(vectors);
-    var cur_poly = try collectBasePolyline(allocator, inp, idx, vectors);
-    const base_ptr = cur_poly.ptr;
-    const base_len = cur_poly.len;
+    const base = try collectBasePolyline(allocator, inp, idx, vectors);
+    var cur_poly = base;
     for (anchors) |a| {
         const next = try translatePolylineToPoint(allocator, cur_poly, a);
-        if (cur_poly.ptr != base_ptr) allocator.free(cur_poly);
+        if (cur_poly.ptr != base.ptr) allocator.free(cur_poly);
         cur_poly = next;
     }
-    if (cur_poly.ptr != base_ptr) allocator.free(base_ptr[0..base_len]);
 
-    const new_ops = try allocator.alloc(OneArgFunctionPartial, cur_poly.len);
-    for (cur_poly, 0..) |p, j| {
-        new_ops[j] = OneArgFunctionPartial{ .anchor = .{ .point = .{ .point = p } } };
+    const keep_original = plot_steps == .all and polygonTemplate(inp, idx) != null;
+    const step_count: usize = if (keep_original) 2 else 1;
+    const polylines = try allocator.alloc([]inputs.Point, step_count);
+    if (keep_original) {
+        polylines[0] = base;
+        polylines[1] = cur_poly;
+    } else {
+        polylines[0] = cur_poly;
+        allocator.free(base);
     }
-    allocator.free(cur_poly);
-    return OutputTransformationPair{
-        .outputName = pair.outputName,
-        .operation = .{ .ops = new_ops },
-    };
+    return flattenPolylinesForInput(allocator, polylines, step_count, pair.outputName, inp, idx);
 }
 
 /// Processes anchors in origin or fixed mode, expanding each anchor into a
@@ -4723,6 +5004,7 @@ fn processOriginFixed(
     inp: inputs.Inputs,
     orientation: CoordinateOrientation,
     coordinate_type: CoordinateType,
+    plot_steps: PlotSteps,
 ) ToExplicitPointError!OutputsValidated {
     var result_pairs = try allocator.alloc(OutputTransformationPair, outputs.transformationPairs.len);
 
@@ -4730,7 +5012,7 @@ fn processOriginFixed(
         const anchors = try collectAnchorsReversed(allocator, pair.operation.ops);
         if (isPointRow(inp, idx)) {
             allocator.free(anchors);
-            result_pairs[idx] = try processPointRowAnchors(allocator, inp, idx, pair, coordinate_type, orientation);
+            result_pairs[idx] = try processPointRowAnchors(allocator, inp, idx, pair, coordinate_type, orientation, plot_steps);
             continue;
         }
         if (anchors.len < 2) {
@@ -5289,7 +5571,7 @@ pub fn toExplicitPoint(allocator: std.mem.Allocator, inp: inputs.Inputs, outputs
                     const base = try collectBasePolyline(allocator, inp, idx, vectors);
                     defer allocator.free(base);
                     const polylines = try evalCompositePolyline(allocator, composite, base, vectors, inp, outputs, idx, orientation, coordinate_type, plot_steps);
-                    result_pairs[idx] = try flattenPolylinesToOps(allocator, polylines, polylines.len, pair.outputName);
+                    result_pairs[idx] = try flattenPolylinesForInput(allocator, polylines, polylines.len, pair.outputName, inp, idx);
                     continue;
                 }
 
@@ -5327,9 +5609,9 @@ pub fn toExplicitPoint(allocator: std.mem.Allocator, inp: inputs.Inputs, outputs
                         if (plot_steps == .last) {
                             allocator.free(polylines[0]);
                             polylines[0] = polylines[1];
-                            result_pairs[idx] = try flattenPolylinesToOps(allocator, polylines, 1, pair.outputName);
+                            result_pairs[idx] = try flattenPolylinesForInput(allocator, polylines, 1, pair.outputName, inp, idx);
                         } else {
-                            result_pairs[idx] = try flattenPolylinesToOps(allocator, polylines, 2, pair.outputName);
+                            result_pairs[idx] = try flattenPolylinesForInput(allocator, polylines, 2, pair.outputName, inp, idx);
                         }
                     } else {
                         result_pairs[idx] = pair;
@@ -5501,9 +5783,9 @@ pub fn toExplicitPoint(allocator: std.mem.Allocator, inp: inputs.Inputs, outputs
                         allocator.free(polylines[j]);
                     }
                     polylines[0] = polylines[poly_count - 1];
-                    result_pairs[idx] = try flattenPolylinesToOps(allocator, polylines, 1, pair.outputName);
+                    result_pairs[idx] = try flattenPolylinesForInput(allocator, polylines, 1, pair.outputName, inp, idx);
                 } else {
-                    result_pairs[idx] = try flattenPolylinesToOps(allocator, polylines, poly_count, pair.outputName);
+                    result_pairs[idx] = try flattenPolylinesForInput(allocator, polylines, poly_count, pair.outputName, inp, idx);
                 }
             }
 
@@ -5513,7 +5795,7 @@ pub fn toExplicitPoint(allocator: std.mem.Allocator, inp: inputs.Inputs, outputs
 
     // ORIGIN and FIXED MODE: common handling via processOriginFixed
     if ((orientation == .origin or orientation == .fixed) and !has_non_point_refs) {
-        return try processOriginFixed(allocator, outputs, inp, orientation, coordinate_type);
+        return try processOriginFixed(allocator, outputs, inp, orientation, coordinate_type, plot_steps);
     }
 
     // Phase 3 (coord): chained frame-based geometry for any number of anchors
@@ -5539,6 +5821,13 @@ pub fn toExplicitPoint(allocator: std.mem.Allocator, inp: inputs.Inputs, outputs
         for (outputs.transformationPairs, 0..) |pair, idx| {
             if (idx != output_idx) {
                 result_pairs[idx] = pair;
+                continue;
+            }
+            // A polygon has no vector frame for `coord` to reorient. Treat its
+            // anchors as centroid translations, just like the other point rows,
+            // and retain the complete transformed rings.
+            if (polygonTemplate(inp, idx) != null) {
+                result_pairs[idx] = try processPointRowAnchors(allocator, inp, idx, pair, coordinate_type, orientation, plot_steps);
                 continue;
             }
             const anchors = try collectAnchorsReversed(allocator, pair.operation.ops);
@@ -5581,7 +5870,14 @@ pub fn toExplicitPoint(allocator: std.mem.Allocator, inp: inputs.Inputs, outputs
         return outputs;
     }
 
-    return try resolveNonPointReferences(allocator, inp, outputs, orientation);
+    const resolved = try resolveNonPointReferences(allocator, inp, outputs, orientation);
+    if (polygonTemplate(inp, output_idx) != null) {
+        const result_pairs = try allocator.alloc(OutputTransformationPair, resolved.transformationPairs.len);
+        @memcpy(result_pairs, resolved.transformationPairs);
+        result_pairs[output_idx] = try processPointRowAnchors(allocator, inp, output_idx, resolved.transformationPairs[output_idx], coordinate_type, orientation, plot_steps);
+        return .{ .transformationPairs = result_pairs };
+    }
+    return resolved;
 }
 
 test "resolveNonPointReferences" {

@@ -985,7 +985,7 @@ printf '{(0,0), (1,0), (0,1), (1,1)}\n{(0.3,0.3),(0.33,0.45),(0.75,0.75)}\n[[1,0
 
 ## Polygon2d
 
-Polygon 2D object is invoked from `pt2d` keyword and constructed from a sequence of points.
+Polygon 2D object is invoked from `poly2d` keyword and constructed from a sequence of points.
 
 ```bash
 echo '[[{(0,0)},{(1,0)},{(1,1)}]]' | zsat draw -s 'e0:{poly2d}'

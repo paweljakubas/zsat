@@ -1669,6 +1669,8 @@ fn friendlyErrorMessage(err: anyerror) []const u8 {
         error.AxisReferenceInvalid => referenceErrorDetail orelse "Error: an output references an axis object that was not defined in --styles.",
         error.PointScaleNotSupported => "Error: the 'scale' output transformation does not make sense for point (pt2d) output. Remove 'scale' from your --outputs argument.",
         error.PointOrthogonalNotSupported => "Error: the 'orthogonal' output transformation does not make sense for point (pt2d) output. Remove 'orthogonal' from your --outputs argument.",
+        error.PolygonOutputShapeUnsupported => "Error: the polygon output changed its vertex count in an unsupported way.",
+        error.PolygonGeometryUnavailable => "Error: transformed polygon geometry is unavailable; the input row must contain exactly one polygon group.",
         else => "Error: an unexpected error occurred.",
     };
 }

@@ -1881,6 +1881,84 @@ test "zsat draw poly2d anchor transform" {
     try testing.expectEqual(@as(u8, 0), result.code);
 }
 
+test "zsat draw poly2d center renders only the centroid" {
+    const filenames = [_][]const u8{ "poly_center.png", "poly_center_identity.png", "poly_center_expected.png" };
+    defer for (filenames) |f| std.Io.Dir.cwd().deleteFile(std.testing.io, f) catch {};
+
+    const triangle = "[[{(0,0)},{(2,0)},{(0,2)}]]";
+    const style = "e0:{poly2d line:none, fill:none, point:[sh:circle, s:12, c:red]}";
+    var centered = try cmdtest.run(std.testing.io, .{
+        .argv = &[_][]const u8{ zsat_path, "draw", "--out", filenames[0], "-s", style, "-o", "(pt) -> (c) pt" },
+        .stdin = triangle,
+    });
+    defer centered.deinit();
+    var identity = try cmdtest.run(std.testing.io, .{
+        .argv = &[_][]const u8{ zsat_path, "draw", "--out", filenames[1], "-s", style, "-o", "(pt) -> pt" },
+        .stdin = triangle,
+    });
+    defer identity.deinit();
+    var expected = try cmdtest.run(std.testing.io, .{
+        .argv = &[_][]const u8{ zsat_path, "draw", "--out", filenames[2], "-s", style, "-o", "(pt) -> pt" },
+        .stdin = "[[{(0.6666666666666667,0.6666666666666667)}]]",
+    });
+    defer expected.deinit();
+
+    try testing.expectEqual(@as(u8, 0), centered.code);
+    try testing.expectEqual(@as(u8, 0), identity.code);
+    try testing.expectEqual(@as(u8, 0), expected.code);
+
+    const centered_png = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, filenames[0], testing.allocator, .limited(1 << 20));
+    defer testing.allocator.free(centered_png);
+    const identity_png = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, filenames[1], testing.allocator, .limited(1 << 20));
+    defer testing.allocator.free(identity_png);
+    const expected_png = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, filenames[2], testing.allocator, .limited(1 << 20));
+    defer testing.allocator.free(expected_png);
+
+    try testing.expectEqualSlices(u8, expected_png, centered_png);
+    try testing.expect(!std.mem.eql(u8, identity_png, centered_png));
+    // Only the centroid marker remains.
+}
+
+test "zsat draw poly2d all renders every polygon step" {
+    const filenames = [_][]const u8{ "poly_all.png", "poly_all_expected.png", "poly_all_last.png" };
+    defer for (filenames) |f| std.Io.Dir.cwd().deleteFile(std.testing.io, f) catch {};
+
+    const triangle = "[[{(0,0)},{(2,0)},{(0,2)}]]";
+    const shifted_rows = "[[{(0,0)},{(2,0)},{(0,2)}]]\n[[{(2,1)},{(4,1)},{(2,3)}]]";
+    const all_style = "e0:{poly2d all line:none, fill:[c:red, o:100]}";
+    const last_style = "e0:{poly2d last line:none, fill:[c:red, o:100]}";
+    var all = try cmdtest.run(std.testing.io, .{
+        .argv = &[_][]const u8{ zsat_path, "draw", "--out", filenames[0], "-s", all_style, "-o", "(pt) -> (sh [[2,1]]) pt" },
+        .stdin = triangle,
+    });
+    defer all.deinit();
+    var expected = try cmdtest.run(std.testing.io, .{
+        .argv = &[_][]const u8{ zsat_path, "draw", "--out", filenames[1], "-s", last_style, "-o", "(pt,pt) -> (pt,pt)" },
+        .stdin = shifted_rows,
+    });
+    defer expected.deinit();
+    var last = try cmdtest.run(std.testing.io, .{
+        .argv = &[_][]const u8{ zsat_path, "draw", "--out", filenames[2], "-s", last_style, "-o", "(pt) -> (sh [[2,1]]) pt" },
+        .stdin = triangle,
+    });
+    defer last.deinit();
+
+    try testing.expectEqual(@as(u8, 0), all.code);
+    try testing.expectEqual(@as(u8, 0), expected.code);
+    try testing.expectEqual(@as(u8, 0), last.code);
+
+    const all_png = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, filenames[0], testing.allocator, .limited(1 << 20));
+    defer testing.allocator.free(all_png);
+    const expected_png = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, filenames[1], testing.allocator, .limited(1 << 20));
+    defer testing.allocator.free(expected_png);
+    const last_png = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, filenames[2], testing.allocator, .limited(1 << 20));
+    defer testing.allocator.free(last_png);
+
+    try testing.expectEqualSlices(u8, expected_png, all_png);
+    try testing.expect(!std.mem.eql(u8, last_png, all_png));
+    // Original and shifted fills both appear.
+}
+
 test "zsat draw poly2d polar" {
     defer cleanupOutputFiles();
     const argv = &[_][]const u8{ zsat_path, "draw", "--out", "/dev/null", "-s", "e0:{poly2d polar fill:[c:blue]}", "-o", "(pt) -> pt" };
@@ -1911,6 +1989,21 @@ test "zsat draw poly2d implicit datum routes polygon rows" {
 
     try testing.expectEqual(@as(u8, 0), result.code);
     try testing.expect(std.mem.indexOf(u8, result.stdout, "poly2d") != null);
+}
+
+test "zsat draw poly2d rejects ambiguous groups without raw fallback" {
+    const filename = "poly_ambiguous.png";
+    defer std.Io.Dir.cwd().deleteFile(std.testing.io, filename) catch {};
+    const argv = &[_][]const u8{ zsat_path, "draw", "--out", filename, "-s", "e0:{poly2d}", "-o", "(pt) -> pt" };
+    var result = try cmdtest.run(std.testing.io, .{
+        .argv = argv,
+        .stdin = "[[{(0,0)},{(1,0)},{(1,1)}]],[[{(2,2)},{(3,2)},{(3,3)}]]",
+    });
+    defer result.deinit();
+
+    try testing.expect(result.code != 0);
+    try testing.expect(std.mem.containsAtLeast(u8, result.stderr, 1, "transformed polygon geometry is unavailable"));
+    // Ambiguous input fails explicitly.
 }
 
 test "zsat draw with malformed poly2d fill color" {

@@ -396,6 +396,21 @@ fn walkInputRowBounds(start_x: f32, start_y: f32, input_data: anytype, row_idx: 
     }
 }
 
+fn walkPolygonStepsBounds(steps: anytype, minX: *f32, maxX: *f32, minY: *f32, maxY: *f32, initialized: *bool, coordinate_type: anytype) void {
+    for (steps) |step| {
+        for (step.rings) |ring| {
+            for (ring) |p| {
+                if (coordinate_type == .polar) {
+                    const angle_rad = p.y * pi / 180.0;
+                    updateBounds(p.x * @cos(angle_rad), p.x * @sin(angle_rad), minX, maxX, minY, maxY, initialized);
+                } else {
+                    updateBounds(p.x, p.y, minX, maxX, minY, maxY, initialized);
+                }
+            }
+        }
+    }
+}
+
 test "computeBounds" {
     const TestPoint = struct { x: f32, y: f32 };
     const TestAnchorPoint = union(enum) { point: TestPoint, fraction: void, beginning: void, end: void, middle: void };
@@ -545,6 +560,26 @@ test "computeBounds" {
     try testing.expectEqual(@as(f32, 5.0), r9.x[1]);
     try testing.expectEqual(@as(f32, -2.0), r9.y[0]);
     try testing.expectEqual(@as(f32, 6.0), r9.y[1]);
+
+    // Explicit polygon steps, rather than raw input or flattened anchors, define
+    // the bounds of the states that will actually be drawn.
+    const TestPolygonStep = struct { rings: []const []const TestVec };
+    const TestStepPair = struct {
+        operation: TestOps,
+        polygonSteps: ?[]const TestPolygonStep,
+    };
+    const step_ring_a = &[1]TestVec{.{ .x = -4.0, .y = -5.0 }};
+    const step_ring_b = &[2]TestVec{ .{ .x = 7.0, .y = 8.0 }, .{ .x = 6.0, .y = 9.0 } };
+    const step_rings_a = &[1][]const TestVec{step_ring_a};
+    const step_rings_b = &[1][]const TestVec{step_ring_b};
+    const polygon_steps = &[2]TestPolygonStep{ .{ .rings = step_rings_a }, .{ .rings = step_rings_b } };
+    const step_pair = TestStepPair{ .operation = .{ .ops = &op_single }, .polygonSteps = polygon_steps };
+    const step_outputs = struct { transformationPairs: []const TestStepPair }{ .transformationPairs = &[1]TestStepPair{step_pair} };
+    const r10 = computeBounds(&poly_styles, &step_outputs, &poly_inputs, &[1]enum { coord, origin, fixed }{.fixed}, &[1]CoordinateType{.xy}, &p_mappings);
+    try testing.expectEqual(@as(f32, -4.0), r10.x[0]);
+    try testing.expectEqual(@as(f32, 7.0), r10.x[1]);
+    try testing.expectEqual(@as(f32, -5.0), r10.y[0]);
+    try testing.expectEqual(@as(f32, 9.0), r10.y[1]);
 }
 
 /// Finds the style index for a given input row via datum mappings. Rows without
@@ -620,10 +655,16 @@ fn computeBounds(styles: anytype, outputs: anytype, input_data: anytype, coord_o
         if (row_idx >= coord_types.len) continue;
         const coord_type = coord_types[row_idx];
 
-        // Polygon rows are point-like: every ring vertex contributes to bounds,
-        // including post-transform anchor positions (so transformed polygons are
-        // not clipped off-pane).
+        // Polygon bounds come from the exact states that will be rendered.
+        // The legacy path remains for structural unit-test pairs which predate
+        // explicit polygon steps; production outputs always carry them.
         if (polygon2d.isPoly2dStyle(styles, mappings, row_idx)) {
+            if (@hasField(@TypeOf(pair), "polygonSteps")) {
+                if (pair.polygonSteps) |steps| {
+                    walkPolygonStepsBounds(steps, &minX, &maxX, &minY, &maxY, &boundsInitialized, coord_type);
+                    continue;
+                }
+            }
             walkInputRowBounds(0.0, 0.0, input_data, row_idx, &minX, &maxX, &minY, &maxY, &boundsInitialized, coord_type);
             if (row_idx < outputs.transformationPairs.len) {
                 for (outputs.transformationPairs[row_idx].operation.ops) |op| {
@@ -1716,14 +1757,19 @@ pub fn plot_via_z2d(io: std.Io, parsed_data: anytype, output_path: ?[]const u8) 
             if (row_idx < coord_types.len) {
                 var row_arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
                 defer row_arena.deinit();
-                if (polygon2d.resolvePolygon2d(row_arena.allocator(), parsed_data.styles, parsed_data.datum.mappings, row_idx, input_data)) |pg| {
-                    var rings = pg.rings;
-                    if (row_idx < outputs.transformationPairs.len) {
-                        rings = polygon2d.rebuildRings(row_arena.allocator(), outputs.transformationPairs[row_idx].operation.ops, pg.rings) orelse pg.rings;
+                if (try polygon2d.resolvePolygon2d(row_arena.allocator(), parsed_data.styles, parsed_data.datum.mappings, row_idx, input_data)) |pg| {
+                    if (row_idx >= outputs.transformationPairs.len) return error.PolygonGeometryUnavailable;
+                    const pair = outputs.transformationPairs[row_idx];
+                    if (@hasField(@TypeOf(pair), "polygonSteps")) {
+                        if (pair.polygonSteps) |steps| {
+                            const stroke = polygon2d.Stroke{ .width = style.width, .r = style.r, .g = style.g, .b = style.b, .a = style.a };
+                            for (steps) |step| {
+                                try polygon2d.drawPolygon2d(&context, step.rings, origin_x, origin_y, x_scale, y_scale, min_y, max_y, coord_types[row_idx], stroke, pg.fill, pg.point, pixel_scale);
+                            }
+                            continue;
+                        }
                     }
-                    const stroke = polygon2d.Stroke{ .width = style.width, .r = style.r, .g = style.g, .b = style.b, .a = style.a };
-                    try polygon2d.drawPolygon2d(&context, rings, origin_x, origin_y, x_scale, y_scale, min_y, max_y, coord_types[row_idx], stroke, pg.fill, pg.point, pixel_scale);
-                    continue;
+                    return error.PolygonGeometryUnavailable;
                 }
                 if (pt2d.resolvePointStyle(parsed_data.styles, parsed_data.datum.mappings, row_idx)) |ps| {
                     const marker_size: u16 = @intFromFloat(@as(f64, @floatFromInt(ps.size)) * pixel_scale);
