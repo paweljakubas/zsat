@@ -2127,7 +2127,7 @@ test "zsat draw poly2d seven-vertex tutorial example matches figure" {
     defer std.Io.Dir.cwd().deleteFile(std.testing.io, filename) catch {};
     var result = try cmdtest.run(std.testing.io, .{
         .argv = &[_][]const u8{ zsat_path, "draw", "--out", filename, "-s", "e0:{poly2d}" },
-        .stdin = "[[{(1,0)},{(0.222521,0.974928)},{(-0.900969,0.433884)},{(-0.62349,-0.781831)},{(0.62349,-0.781831)},{(0.900969,0.433884)},{(-0.222521,0.974928)}]]",
+        .stdin = "[[{(0.75,0.25)},{(-0.25,0.75)},{(-0.75,-0.25)},{(0.75,-0.25)},{(0.25,0.75)},{(-0.75,0.25)},{(-0.25,-0.75)}]]",
     });
     defer result.deinit();
     try testing.expectEqual(@as(u8, 0), result.code);
