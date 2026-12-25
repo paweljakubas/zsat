@@ -146,7 +146,8 @@ pub fn resolvePolygon2d(allocator: std.mem.Allocator, style_defs: anytype, mappi
     return .{ .rings = polys, .fill = fill, .point = point };
 }
 
-fn premultiply(rgb: Rgb, opacity: u8) [4]u8 {
+fn premultiply(rgb: Rgb, opacity: u8) ![4]u8 {
+    if (opacity > 100) return error.InvalidOpacity;
     const alpha: u16 = @as(u16, opacity) * 255 / 100;
     const a: u8 = @intCast(alpha);
     const r: u8 = @intCast(@as(u16, rgb.r) * alpha / 255);
@@ -175,7 +176,7 @@ fn buildRingPath(context: *z2d.Context, ring: anytype, origin_x: f64, origin_y: 
 /// `pixel_scale` converts the marker's pixel size into output pixels.
 pub fn drawPolygon2d(context: *z2d.Context, rings: anytype, origin_x: f64, origin_y: f64, x_scale: f64, y_scale: f64, min_y: f64, max_y: f64, coordinate_type: anytype, stroke: Stroke, fill: FillStyle, point: ?PointStyle, pixel_scale: f64) !void {
     if (fill.opacity > 0) {
-        const c = premultiply(fill.rgb, fill.opacity);
+        const c = try premultiply(fill.rgb, fill.opacity);
         context.setSourceToPixel(.{ .rgba = .{ .r = c[0], .g = c[1], .b = c[2], .a = c[3] } });
         for (rings) |ring| {
             if (ring.len == 0) continue;
@@ -195,7 +196,7 @@ pub fn drawPolygon2d(context: *z2d.Context, rings: anytype, origin_x: f64, origi
 
     if (point) |ps| {
         if (ps.opacity > 0) {
-            const c = premultiply(ps.rgb, ps.opacity);
+            const c = try premultiply(ps.rgb, ps.opacity);
             context.setSourceToPixel(.{ .rgba = .{ .r = c[0], .g = c[1], .b = c[2], .a = c[3] } });
             const half: f64 = @as(f64, @floatFromInt(ps.size)) * pixel_scale / 2.0;
             for (rings) |ring| {
@@ -558,9 +559,11 @@ test "drawPolygon2d closes and layers fill stroke and markers" {
 }
 
 test "drawPolygon2d premultiplies percentage opacity" {
-    try testing.expectEqual([4]u8{ 0, 0, 0, 0 }, premultiply(.{ .r = 255, .g = 128, .b = 64 }, 0));
-    try testing.expectEqual([4]u8{ 127, 63, 31, 127 }, premultiply(.{ .r = 255, .g = 128, .b = 64 }, 50));
-    try testing.expectEqual([4]u8{ 255, 128, 64, 255 }, premultiply(.{ .r = 255, .g = 128, .b = 64 }, 100));
+    try testing.expectEqual([4]u8{ 0, 0, 0, 0 }, try premultiply(.{ .r = 255, .g = 128, .b = 64 }, 0));
+    try testing.expectEqual([4]u8{ 127, 63, 31, 127 }, try premultiply(.{ .r = 255, .g = 128, .b = 64 }, 50));
+    try testing.expectEqual([4]u8{ 255, 128, 64, 255 }, try premultiply(.{ .r = 255, .g = 128, .b = 64 }, 100));
+    try testing.expectError(error.InvalidOpacity, premultiply(.{ .r = 255, .g = 128, .b = 64 }, 101));
+    try testing.expectError(error.InvalidOpacity, premultiply(.{ .r = 255, .g = 128, .b = 64 }, 255));
 
     var surface = try initTestSurface(64, 64);
     defer surface.deinit(testing.allocator);
@@ -574,7 +577,12 @@ test "drawPolygon2d premultiplies percentage opacity" {
 
     try expectTestPixel(&surface, 20, 15, .{ .r = 255, .g = 128, .b = 128, .a = 255 });
     try expectTestPixel(&surface, 5, 5, test_white);
-    // Half-red fill blends over white.
+
+    const invalid_fill = FillStyle{ .rgb = .{ .r = 255, .g = 0, .b = 0 }, .opacity = 101 };
+    try testing.expectError(error.InvalidOpacity, drawTestPolygon(&context, &rings, 10, 20, .xy, test_no_stroke, invalid_fill, null));
+    const invalid_marker = PointStyle{ .shape = .circle, .size = 8, .rgb = .{ .r = 0, .g = 0, .b = 255 }, .opacity = 101 };
+    try testing.expectError(error.InvalidOpacity, drawTestPolygon(&context, &rings, 10, 20, .xy, test_no_stroke, test_no_fill, invalid_marker));
+    // Valid blends render; invalid styles return errors.
 }
 
 test "drawPolygon2d distinguishes circle and square markers" {

@@ -2080,6 +2080,61 @@ test "zsat draw poly2d rejects ambiguous groups without raw fallback" {
     // Ambiguous input fails explicitly.
 }
 
+test "zsat draw poly2d rejects invalid opacity without panic" {
+    const filename = "poly_invalid_opacity.png";
+    defer std.Io.Dir.cwd().deleteFile(std.testing.io, filename) catch {};
+    const invalid_styles = [_][]const u8{
+        "e0:{poly2d [o:101]}",
+        "e0:{poly2d line:[o:101]}",
+        "e0:{poly2d fill:[o:101]}",
+        "e0:{poly2d point:[o:101]}",
+        "e0:{poly2d line:[o:255]}",
+        "e0:{poly2d fill:[o:255]}",
+        "e0:{poly2d point:[o:255]}",
+        "e0:{poly2d line:[o:-1]}",
+        "e0:{poly2d fill:[o:256]}",
+        "e0:{poly2d point:[o:999999]}",
+    };
+
+    for (invalid_styles) |style| {
+        var result = try cmdtest.run(std.testing.io, .{
+            .argv = &[_][]const u8{ zsat_path, "draw", "--out", filename, "-s", style },
+            .stdin = "[[{(0,0)},{(1,0)},{(1,1)}]]",
+        });
+        defer result.deinit();
+
+        try testing.expectEqual(std.process.Child.Term{ .exited = 1 }, result.term);
+        try testing.expectEqual(@as(u8, 1), result.code);
+        try testing.expect(std.mem.containsAtLeast(u8, result.stderr, 1, "failed to parse styles"));
+        try testing.expect(std.mem.indexOf(u8, result.stderr, "panic") == null);
+    }
+    // Invalid percentages fail cleanly before rendering.
+}
+
+test "zsat draw poly2d accepts opacity endpoints during rendering" {
+    const filenames = [_][]const u8{ "poly_opacity_zero.png", "poly_opacity_hundred.png" };
+    defer for (filenames) |f| std.Io.Dir.cwd().deleteFile(std.testing.io, f) catch {};
+    const styles = [_][]const u8{
+        "e0:{poly2d line:[o:0], fill:[o:100], point:[o:0]}",
+        "e0:{poly2d line:[o:100], fill:[o:0], point:[o:100]}",
+    };
+
+    for (styles, filenames) |style, filename| {
+        var result = try cmdtest.run(std.testing.io, .{
+            .argv = &[_][]const u8{ zsat_path, "draw", "--out", filename, "-s", style },
+            .stdin = "[[{(0,0)},{(1,0)},{(1,1)}]]",
+        });
+        defer result.deinit();
+        try testing.expectEqual(std.process.Child.Term{ .exited = 0 }, result.term);
+        try testing.expectEqual(@as(u8, 0), result.code);
+
+        const png = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, filename, testing.allocator, .limited(1 << 20));
+        defer testing.allocator.free(png);
+        try testing.expect(png.len > 0);
+    }
+    // Zero and one hundred render successfully.
+}
+
 test "zsat draw with malformed poly2d fill color" {
     defer cleanupOutputFiles();
     const argv = &[_][]const u8{ zsat_path, "draw", "--out", "/dev/null", "-s", "e0:{poly2d fill:[c:notacolor]}", "-o", "(pt) -> pt" };

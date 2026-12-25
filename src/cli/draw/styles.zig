@@ -566,12 +566,16 @@ test "LineWColorTypeParserTyped" {
 const lineOpacityTypeParserRaw =
     mecha.combine(.{ mecha.oneOf(.{ mecha.string("opacity"), mecha.string("o") }).discard(), common.skipWhitespace, mecha.ascii.char(':').discard(), common.skipWhitespace, mecha.int(u8, .{}) });
 const lineOpacityTypeParserRawP = @TypeOf(lineOpacityTypeParserRaw);
+fn validateOpacity(value: u8) mecha.ConvertError!u8 {
+    if (value > 100) return error.ConversionFailed;
+    return value;
+}
 fn toLineOpacityType(_: std.mem.Allocator, res: lineOpacityTypeParserRawP.T) mecha.ConvertError!LineOpacityType {
-    return .{ .value = res };
+    return .{ .value = try validateOpacity(res) };
 }
 const lineOpacityTypeParserTyped = lineOpacityTypeParserRaw.convert(toLineOpacityType);
 fn toLineOpacityUnion(_: std.mem.Allocator, res: lineOpacityTypeParserRawP.T) mecha.ConvertError!AttributesUnion {
-    return AttributesUnion{ .lineOpacity = .{ .value = res } };
+    return AttributesUnion{ .lineOpacity = .{ .value = try validateOpacity(res) } };
 }
 const lineOpacityUnionParser = lineOpacityTypeParserRaw.convert(toLineOpacityUnion);
 
@@ -588,6 +592,17 @@ test "LineOpacityTypeParserTyped" {
 
     const r3 = try lineOpacityTypeParserTyped.parse(a, "opacity  :  6");
     try testing.expectEqual(LineOpacityType{ .value = 6 }, r3.value.ok);
+
+    const r_zero = try lineOpacityTypeParserTyped.parse(a, "o:0");
+    try testing.expectEqual(LineOpacityType{ .value = 0 }, r_zero.value.ok);
+    const r_hundred = try lineOpacityTypeParserTyped.parse(a, "o:100");
+    try testing.expectEqual(LineOpacityType{ .value = 100 }, r_hundred.value.ok);
+
+    for ([_][]const u8{ "o:101", "o:255", "o:-1", "o:256", "o:999999" }) |input| {
+        const invalid = try lineOpacityTypeParserTyped.parse(a, input);
+        try testing.expect(invalid.value == .err or invalid.index != input.len);
+    }
+    // Percentage endpoints pass; everything outside fails.
 }
 
 //LineCap parser
@@ -917,7 +932,7 @@ fn toFillColorUnion(_: std.mem.Allocator, res: lineColorTypeParserRawP.T) mecha.
 const fillColorUnionParser = lineColorTypeParserRaw.convert(toFillColorUnion);
 
 fn toFillOpacityUnion(_: std.mem.Allocator, res: lineOpacityTypeParserRawP.T) mecha.ConvertError!AttributesUnion {
-    return AttributesUnion{ .fillOpacity = FillOpacityType{ .value = res } };
+    return AttributesUnion{ .fillOpacity = FillOpacityType{ .value = try validateOpacity(res) } };
 }
 const fillOpacityUnionParser = lineOpacityTypeParserRaw.convert(toFillOpacityUnion);
 
@@ -927,7 +942,7 @@ fn toPointColorUnion(_: std.mem.Allocator, res: lineColorTypeParserRawP.T) mecha
 const pointColorUnionParser = lineColorTypeParserRaw.convert(toPointColorUnion);
 
 fn toPointOpacityUnion(_: std.mem.Allocator, res: lineOpacityTypeParserRawP.T) mecha.ConvertError!AttributesUnion {
-    return AttributesUnion{ .pointOpacity = LineOpacityType{ .value = res } };
+    return AttributesUnion{ .pointOpacity = LineOpacityType{ .value = try validateOpacity(res) } };
 }
 const pointOpacityUnionParser = lineOpacityTypeParserRaw.convert(toPointOpacityUnion);
 
@@ -1464,6 +1479,35 @@ test "styleValueParser" {
         },
     };
     try testing.expectEqualDeep(exp_value8, r8.value.ok);
+}
+
+test "poly2d opacity blocks enforce percentage range" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+
+    const valid = try styleValueParser.parse(a, "poly2d [o:0] line:[o:100] fill:[o:0] point:[o:100]");
+    try testing.expect(valid.value == .ok);
+    try testing.expectEqual(@as(u8, 100), valid.value.ok.attributes.?.lineOpacity.?.value);
+    try testing.expectEqual(@as(u8, 0), valid.value.ok.attributes.?.fillOpacity.?.value);
+    try testing.expectEqual(@as(u8, 100), valid.value.ok.attributes.?.pointOpacity.?.value);
+
+    for ([_][]const u8{
+        "poly2d [o:101]",
+        "poly2d line:[o:101]",
+        "poly2d fill:[o:101]",
+        "poly2d point:[o:101]",
+        "poly2d line:[o:255]",
+        "poly2d fill:[o:255]",
+        "poly2d point:[o:255]",
+        "poly2d line:[o:-1]",
+        "poly2d fill:[o:256]",
+        "poly2d point:[o:999999]",
+    }) |input| {
+        const invalid = try styleValueParser.parse(a, input);
+        try testing.expect(invalid.value == .err or invalid.index != input.len);
+    }
+    // Every opacity block rejects out-of-range values.
 }
 
 const bodyParser = mecha.combine(.{ common.skipOpenBrace, many_styleValueUnionParser, common.skipCloseBrace });
