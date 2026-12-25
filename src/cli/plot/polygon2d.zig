@@ -470,3 +470,174 @@ test "resolvePolygon2d skips non-poly2d and empty rows" {
     try testing.expect((try resolvePolygon2d(arena.allocator(), &style_defs, &mappings, 0, &input_data)) == null);
     try testing.expect((try resolvePolygon2d(arena.allocator(), &style_defs, &mappings, 9, &input_data)) == null);
 }
+
+const TestCoordinateType = enum { xy, polar };
+const test_white = z2d.pixel.RGBA{ .r = 255, .g = 255, .b = 255, .a = 255 };
+const test_red = z2d.pixel.RGBA{ .r = 255, .g = 0, .b = 0, .a = 255 };
+const test_blue = z2d.pixel.RGBA{ .r = 0, .g = 0, .b = 255, .a = 255 };
+const test_black = z2d.pixel.RGBA{ .r = 0, .g = 0, .b = 0, .a = 255 };
+const test_green = z2d.pixel.RGBA{ .r = 0, .g = 128, .b = 0, .a = 255 };
+const test_no_stroke = Stroke{ .width = 0, .r = 0, .g = 0, .b = 0, .a = 0 };
+const test_no_fill = FillStyle{ .rgb = .{ .r = 0, .g = 0, .b = 0 }, .opacity = 0 };
+
+fn initTestSurface(width: i32, height: i32) !z2d.Surface {
+    const surface = try z2d.Surface.init(.image_surface_rgba, testing.allocator, width, height);
+    @memset(surface.image_surface_rgba.buf, test_white);
+    return surface;
+}
+
+fn expectTestPixel(surface: *const z2d.Surface, x: i32, y: i32, expected: z2d.pixel.RGBA) !void {
+    const actual = z2d.pixel.RGBA.fromPixel(surface.getPixel(x, y).?);
+    try testing.expectEqual(expected, actual);
+}
+
+fn expectTestWhite(surface: *const z2d.Surface) !void {
+    for (surface.image_surface_rgba.buf) |px| try testing.expectEqual(test_white, px);
+}
+
+fn drawTestPolygon(
+    context: *z2d.Context,
+    rings: anytype,
+    origin_x: f64,
+    origin_y: f64,
+    coordinate_type: TestCoordinateType,
+    stroke: Stroke,
+    fill: FillStyle,
+    point: ?PointStyle,
+) !void {
+    try drawPolygon2d(context, rings, origin_x, origin_y, 1, 1, 0, 63, coordinate_type, stroke, fill, point, 1);
+}
+
+fn renderSingleMarker(shape: pt2d.PointShape, size: u16, pixel_scale: f64) !z2d.Surface {
+    var surface = try initTestSurface(64, 64);
+    errdefer surface.deinit(testing.allocator);
+    var context = z2d.Context.init(testing.io, testing.allocator, &surface);
+    defer context.deinit();
+
+    const ring = [_]Point{.{ .x = 0, .y = 0 }};
+    const rings = [_][]const Point{&ring};
+    const marker = PointStyle{ .shape = shape, .size = size, .rgb = .{ .r = 0, .g = 0, .b = 255 }, .opacity = 100 };
+    try drawPolygon2d(&context, &rings, 20, 20, 1, 1, 0, 63, TestCoordinateType.xy, test_no_stroke, test_no_fill, marker, pixel_scale);
+    return surface;
+}
+
+test "drawPolygon2d disabled aspects leave canvas untouched" {
+    var surface = try initTestSurface(64, 64);
+    defer surface.deinit(testing.allocator);
+    var context = z2d.Context.init(testing.io, testing.allocator, &surface);
+    defer context.deinit();
+
+    const ring = [_]Point{ .{ .x = 0, .y = 0 }, .{ .x = 20, .y = 0 }, .{ .x = 20, .y = 10 }, .{ .x = 0, .y = 10 } };
+    const rings = [_][]const Point{&ring};
+    const invisible_marker = PointStyle{ .shape = .square, .size = 8, .rgb = .{ .r = 0, .g = 0, .b = 255 }, .opacity = 0 };
+    try drawTestPolygon(&context, &rings, 10, 20, .xy, test_no_stroke, test_no_fill, invisible_marker);
+
+    try expectTestWhite(&surface);
+    // Disabled aspects emit no pixels.
+}
+
+test "drawPolygon2d closes and layers fill stroke and markers" {
+    var surface = try initTestSurface(64, 64);
+    defer surface.deinit(testing.allocator);
+    var context = z2d.Context.init(testing.io, testing.allocator, &surface);
+    defer context.deinit();
+
+    const ring = [_]Point{ .{ .x = 0, .y = 0 }, .{ .x = 20, .y = 0 }, .{ .x = 20, .y = 10 }, .{ .x = 0, .y = 10 } };
+    const rings = [_][]const Point{&ring};
+    const stroke = Stroke{ .width = 2, .r = 0, .g = 0, .b = 0, .a = 255 };
+    const fill = FillStyle{ .rgb = .{ .r = 255, .g = 0, .b = 0 }, .opacity = 100 };
+    const marker = PointStyle{ .shape = .square, .size = 8, .rgb = .{ .r = 0, .g = 0, .b = 255 }, .opacity = 100 };
+    try drawTestPolygon(&context, &rings, 10, 20, .xy, stroke, fill, marker);
+
+    try expectTestPixel(&surface, 20, 15, test_red);
+    try expectTestPixel(&surface, 20, 10, test_black);
+    try expectTestPixel(&surface, 10, 15, test_black);
+    try expectTestPixel(&surface, 10, 20, test_blue);
+    try expectTestPixel(&surface, 5, 5, test_white);
+    // Closing edge, then outline, then vertex markers.
+}
+
+test "drawPolygon2d premultiplies percentage opacity" {
+    try testing.expectEqual([4]u8{ 0, 0, 0, 0 }, premultiply(.{ .r = 255, .g = 128, .b = 64 }, 0));
+    try testing.expectEqual([4]u8{ 127, 63, 31, 127 }, premultiply(.{ .r = 255, .g = 128, .b = 64 }, 50));
+    try testing.expectEqual([4]u8{ 255, 128, 64, 255 }, premultiply(.{ .r = 255, .g = 128, .b = 64 }, 100));
+
+    var surface = try initTestSurface(64, 64);
+    defer surface.deinit(testing.allocator);
+    var context = z2d.Context.init(testing.io, testing.allocator, &surface);
+    defer context.deinit();
+
+    const ring = [_]Point{ .{ .x = 0, .y = 0 }, .{ .x = 20, .y = 0 }, .{ .x = 20, .y = 10 }, .{ .x = 0, .y = 10 } };
+    const rings = [_][]const Point{&ring};
+    const fill = FillStyle{ .rgb = .{ .r = 255, .g = 0, .b = 0 }, .opacity = 50 };
+    try drawTestPolygon(&context, &rings, 10, 20, .xy, test_no_stroke, fill, null);
+
+    try expectTestPixel(&surface, 20, 15, .{ .r = 255, .g = 128, .b = 128, .a = 255 });
+    try expectTestPixel(&surface, 5, 5, test_white);
+    // Half-red fill blends over white.
+}
+
+test "drawPolygon2d distinguishes circle and square markers" {
+    var square = try renderSingleMarker(.square, 8, 1);
+    defer square.deinit(testing.allocator);
+    var circle = try renderSingleMarker(.circle, 8, 1);
+    defer circle.deinit(testing.allocator);
+
+    try expectTestPixel(&square, 20, 20, test_blue);
+    try expectTestPixel(&circle, 20, 20, test_blue);
+    try expectTestPixel(&square, 23, 23, test_blue);
+    try expectTestPixel(&circle, 23, 23, test_white);
+    // Square corner lies outside the circle.
+}
+
+test "drawPolygon2d scales marker pixel size" {
+    var normal = try renderSingleMarker(.square, 4, 1);
+    defer normal.deinit(testing.allocator);
+    var scaled = try renderSingleMarker(.square, 4, 2);
+    defer scaled.deinit(testing.allocator);
+
+    try expectTestPixel(&normal, 23, 23, test_white);
+    try expectTestPixel(&scaled, 23, 23, test_blue);
+    try expectTestPixel(&normal, 20, 20, test_blue);
+    try expectTestPixel(&scaled, 20, 20, test_blue);
+    // Double scale doubles marker extent.
+}
+
+test "drawPolygon2d renders independent rings and skips empty ones" {
+    var surface = try initTestSurface(64, 64);
+    defer surface.deinit(testing.allocator);
+    var context = z2d.Context.init(testing.io, testing.allocator, &surface);
+    defer context.deinit();
+
+    const ring_a = [_]Point{ .{ .x = 0, .y = 0 }, .{ .x = 10, .y = 0 }, .{ .x = 10, .y = 10 }, .{ .x = 0, .y = 10 } };
+    const empty_ring = [_]Point{};
+    const ring_b = [_]Point{ .{ .x = 20, .y = 0 }, .{ .x = 30, .y = 0 }, .{ .x = 30, .y = 10 }, .{ .x = 20, .y = 10 } };
+    const rings = [_][]const Point{ &ring_a, &empty_ring, &ring_b };
+    const fill = FillStyle{ .rgb = .{ .r = 0, .g = 128, .b = 0 }, .opacity = 100 };
+    try drawTestPolygon(&context, &rings, 5, 20, .xy, test_no_stroke, fill, null);
+
+    try expectTestPixel(&surface, 10, 15, test_green);
+    try expectTestPixel(&surface, 30, 15, test_green);
+    try expectTestPixel(&surface, 20, 15, test_white);
+    // Separate filled rings; empty ring ignored.
+}
+
+test "drawPolygon2d projects polar vertices before drawing" {
+    var surface = try initTestSurface(64, 64);
+    defer surface.deinit(testing.allocator);
+    var context = z2d.Context.init(testing.io, testing.allocator, &surface);
+    defer context.deinit();
+
+    const ring = [_]Point{ .{ .x = 10, .y = 0 }, .{ .x = 10, .y = 90 }, .{ .x = 0, .y = 0 } };
+    const rings = [_][]const Point{&ring};
+    const fill = FillStyle{ .rgb = .{ .r = 255, .g = 0, .b = 0 }, .opacity = 100 };
+    const marker = PointStyle{ .shape = .square, .size = 4, .rgb = .{ .r = 0, .g = 0, .b = 255 }, .opacity = 100 };
+    try drawTestPolygon(&context, &rings, 20, 30, .polar, test_no_stroke, fill, marker);
+
+    try expectTestPixel(&surface, 30, 30, test_blue);
+    try expectTestPixel(&surface, 20, 20, test_blue);
+    try expectTestPixel(&surface, 20, 30, test_blue);
+    try expectTestPixel(&surface, 23, 27, test_red);
+    try expectTestPixel(&surface, 28, 22, test_white);
+    // Polar vertices become expected Cartesian pixels.
+}

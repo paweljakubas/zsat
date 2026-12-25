@@ -1969,6 +1969,80 @@ test "zsat draw poly2d polar" {
     try testing.expectEqual(@as(u8, 0), result.code);
 }
 
+test "zsat draw poly2d multi-ring matches separate rows" {
+    const filenames = [_][]const u8{ "poly_rings.png", "poly_rows.png" };
+    defer for (filenames) |f| std.Io.Dir.cwd().deleteFile(std.testing.io, f) catch {};
+
+    const combined = "[[{(0,0)},{(2,0)},{(0,2)}],[{(3,1)},{(4,1)},{(4,2)},{(3,2)}]]";
+    const separated = "[[{(0,0)},{(2,0)},{(0,2)}]]\n[[{(3,1)},{(4,1)},{(4,2)},{(3,2)}]]";
+    const style = "e0:{poly2d line:[lO:2, c:black], fill:[c:red, o:50], point:[sh:square, s:6, c:blue]}";
+    var rings = try cmdtest.run(std.testing.io, .{
+        .argv = &[_][]const u8{ zsat_path, "draw", "--out", filenames[0], "-s", style },
+        .stdin = combined,
+    });
+    defer rings.deinit();
+    var rows = try cmdtest.run(std.testing.io, .{
+        .argv = &[_][]const u8{ zsat_path, "draw", "--out", filenames[1], "-s", style },
+        .stdin = separated,
+    });
+    defer rows.deinit();
+
+    try testing.expectEqual(@as(u8, 0), rings.code);
+    try testing.expectEqual(@as(u8, 0), rows.code);
+    const rings_png = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, filenames[0], testing.allocator, .limited(1 << 20));
+    defer testing.allocator.free(rings_png);
+    const rows_png = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, filenames[1], testing.allocator, .limited(1 << 20));
+    defer testing.allocator.free(rows_png);
+
+    try testing.expectEqualSlices(u8, rows_png, rings_png);
+    // Shared-style rings match separate rows.
+}
+
+test "zsat draw poly2d polar matches equivalent Cartesian polygon" {
+    const filenames = [_][]const u8{ "poly_polar.png", "poly_xy.png" };
+    defer for (filenames) |f| std.Io.Dir.cwd().deleteFile(std.testing.io, f) catch {};
+
+    var polar = try cmdtest.run(std.testing.io, .{
+        .argv = &[_][]const u8{ zsat_path, "draw", "--out", filenames[0], "-s", "e0:{poly2d polar line:[lO:2], fill:[c:red], point:[sh:square, s:6, c:blue]}" },
+        .stdin = "[[{(2,0)},{(2,90)},{(0,0)}]]",
+    });
+    defer polar.deinit();
+    var cartesian = try cmdtest.run(std.testing.io, .{
+        .argv = &[_][]const u8{ zsat_path, "draw", "--out", filenames[1], "-s", "e0:{poly2d xy line:[lO:2], fill:[c:red], point:[sh:square, s:6, c:blue]}" },
+        .stdin = "[[{(2,0)},{(0,2)},{(0,0)}]]",
+    });
+    defer cartesian.deinit();
+
+    try testing.expectEqual(@as(u8, 0), polar.code);
+    try testing.expectEqual(@as(u8, 0), cartesian.code);
+    const polar_png = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, filenames[0], testing.allocator, .limited(1 << 20));
+    defer testing.allocator.free(polar_png);
+    const cartesian_png = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, filenames[1], testing.allocator, .limited(1 << 20));
+    defer testing.allocator.free(cartesian_png);
+
+    try testing.expectEqualSlices(u8, cartesian_png, polar_png);
+    // Polar and Cartesian projections coincide.
+}
+
+test "zsat draw poly2d pentagon tutorial example matches figure" {
+    const filename = "poly_pentagon_tutorial.png";
+    defer std.Io.Dir.cwd().deleteFile(std.testing.io, filename) catch {};
+    var result = try cmdtest.run(std.testing.io, .{
+        .argv = &[_][]const u8{ zsat_path, "draw", "--out", filename, "-s", "e0:{poly2d}" },
+        .stdin = "[[{(1,0)},{(0.309017,0.951057)},{(-0.809017,0.587785)},{(-0.809017,-0.587785)},{(0.309017,-0.951057)}]]",
+    });
+    defer result.deinit();
+    try testing.expectEqual(@as(u8, 0), result.code);
+
+    const actual_png = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, filename, testing.allocator, .limited(1 << 20));
+    defer testing.allocator.free(actual_png);
+    const expected_png = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "Tutorials/fig73.png", testing.allocator, .limited(1 << 20));
+    defer testing.allocator.free(expected_png);
+
+    try testing.expectEqualSlices(u8, expected_png, actual_png);
+    // Pentagon command reproduces its tutorial figure.
+}
+
 test "zsat draw poly2d debug shows serialized style" {
     defer cleanupOutputFiles();
     const argv = &[_][]const u8{ zsat_path, "draw", "--out", "/dev/null", "--debug", "-s", "e0:{poly2d fill:[c:red, o:50], point:[sh:square, s:8]}" };

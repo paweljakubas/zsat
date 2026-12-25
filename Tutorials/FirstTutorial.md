@@ -1025,6 +1025,13 @@ printf '[[{(0,0)},{(1,0)},{(1,1)}]]\n[[{(0,0.5)},{(0.5,1)},{(0,1)}]]\n' | zsat d
 ```
 <img src="fig72.png" width="332" style="border: 2px solid grey;">
 
+For example, the following five `(x, y)` vertices define a pentagon. Negative coordinates are written with `-` in zsat input:
+
+```bash
+echo '[[{(1,0)},{(0.309017,0.951057)},{(-0.809017,0.587785)},{(-0.809017,-0.587785)},{(0.309017,-0.951057)}]]' | zsat draw -s 'e0:{poly2d}'
+```
+<img src="fig73.png" width="332" style="border: 2px solid grey;">
+
 
 ## Persistent styles
 
