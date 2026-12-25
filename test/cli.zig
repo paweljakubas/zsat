@@ -1822,6 +1822,14 @@ test "zsat draw poly2d style --help" {
     try testing.expect(std.mem.containsAtLeast(u8, result.stdout, 1, "grey"));
     try testing.expect(std.mem.containsAtLeast(u8, result.stdout, 1, "circle"));
     try testing.expect(std.mem.containsAtLeast(u8, result.stdout, 1, "square"));
+    try testing.expect(std.mem.containsAtLeast(u8, result.stdout, 1, "angle in degrees"));
+    try testing.expect(std.mem.containsAtLeast(u8, result.stdout, 1, "ORIENTATION"));
+    try testing.expect(std.mem.containsAtLeast(u8, result.stdout, 1, "STEPS"));
+    try testing.expect(std.mem.containsAtLeast(u8, result.stdout, 1, "fixed | origin | coord"));
+    try testing.expect(std.mem.containsAtLeast(u8, result.stdout, 1, "lO:N"));
+    try testing.expect(std.mem.containsAtLeast(u8, result.stdout, 1, "line:none"));
+    try testing.expect(std.mem.containsAtLeast(u8, result.stdout, 1, "miter"));
+    // Style help documents the effective contract.
 }
 
 test "zsat draw poly2d output --help" {
@@ -1834,11 +1842,16 @@ test "zsat draw poly2d output --help" {
     try testing.expect(std.mem.containsAtLeast(u8, result.stdout, 1, "anchor POINT"));
     try testing.expect(std.mem.containsAtLeast(u8, result.stdout, 1, "rotate"));
     try testing.expect(std.mem.containsAtLeast(u8, result.stdout, 1, "mirror"));
+    try testing.expect(std.mem.containsAtLeast(u8, result.stdout, 1, "shift VECTOR"));
+    try testing.expect(std.mem.containsAtLeast(u8, result.stdout, 1, "project TARGET"));
+    try testing.expect(std.mem.containsAtLeast(u8, result.stdout, 1, "(p (y=0))"));
+    try testing.expect(std.mem.indexOf(u8, result.stdout, "a polygon has no single direction") == null);
     try testing.expect(std.mem.containsAtLeast(u8, result.stdout, 1, "scale"));
     try testing.expect(std.mem.containsAtLeast(u8, result.stdout, 1, "orthogonal"));
     try testing.expect(std.mem.containsAtLeast(u8, result.stdout, 1, "rows are point-like"));
     try testing.expect(std.mem.containsAtLeast(u8, result.stdout, 1, "point --help"));
     try testing.expect(std.mem.containsAtLeast(u8, result.stdout, 1, "line --help"));
+    // Projection is supported; scale and orthogonal remain rejected.
 }
 
 test "zsat draw with poly2d style" {
@@ -1959,6 +1972,72 @@ test "zsat draw poly2d all renders every polygon step" {
     // Original and shifted fills both appear.
 }
 
+test "zsat draw poly2d miter renders and serializes canonically" {
+    const filename = "poly_miter.png";
+    defer std.Io.Dir.cwd().deleteFile(std.testing.io, filename) catch {};
+    var result = try cmdtest.run(std.testing.io, .{
+        .argv = &[_][]const u8{ zsat_path, "draw", "--out", filename, "--debug", "-s", "e0:{poly2d line:[lO:4, j:miter]}" },
+        .stdin = "[[{(0,0)},{(2,0)},{(0,2)}]]",
+    });
+    defer result.deinit();
+    try testing.expectEqual(@as(u8, 0), result.code);
+    try testing.expect(std.mem.containsAtLeast(u8, result.stdout, 1, "j: miter"));
+
+    const png = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, filename, testing.allocator, .limited(1 << 20));
+    defer testing.allocator.free(png);
+    try testing.expect(png.len > 0);
+
+    var legacy = try cmdtest.run(std.testing.io, .{
+        .argv = &[_][]const u8{ zsat_path, "draw", "--out", "/dev/null", "-s", "e0:{poly2d line:[j:mitter]}" },
+        .stdin = "[[{(0,0)},{(1,0)},{(1,1)}]]",
+    });
+    defer legacy.deinit();
+    try testing.expectEqual(@as(u8, 0), legacy.code);
+    // Canonical spelling renders; legacy spelling remains valid.
+}
+
+test "zsat draw poly2d project matches explicit projected vertices" {
+    const filenames = [_][]const u8{ "poly_project.png", "poly_project_expected.png" };
+    defer for (filenames) |f| std.Io.Dir.cwd().deleteFile(std.testing.io, f) catch {};
+    const style = "e0:{poly2d line:[lO:4, c:black], fill:[c:red]}";
+
+    var projected = try cmdtest.run(std.testing.io, .{
+        .argv = &[_][]const u8{ zsat_path, "draw", "--out", filenames[0], "-s", style, "-o", "(pt) -> (p (y=0)) pt" },
+        .stdin = "[[{(0,0)},{(2,0)},{(0,2)}]]",
+    });
+    defer projected.deinit();
+    var expected = try cmdtest.run(std.testing.io, .{
+        .argv = &[_][]const u8{ zsat_path, "draw", "--out", filenames[1], "-s", style, "-o", "(pt) -> pt" },
+        .stdin = "[[{(0,0)},{(2,0)},{(0,0)}]]",
+    });
+    defer expected.deinit();
+
+    try testing.expectEqual(@as(u8, 0), projected.code);
+    try testing.expectEqual(@as(u8, 0), expected.code);
+    const projected_png = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, filenames[0], testing.allocator, .limited(1 << 20));
+    defer testing.allocator.free(projected_png);
+    const expected_png = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, filenames[1], testing.allocator, .limited(1 << 20));
+    defer testing.allocator.free(expected_png);
+
+    try testing.expectEqualSlices(u8, expected_png, projected_png);
+    // Vertex projection matches explicit degenerate geometry.
+}
+
+test "zsat draw poly2d scale and orthogonal diagnostics name polygons" {
+    const operations = [_][]const u8{ "(pt) -> (scale [[2,3]]) pt", "(pt) -> (orthogonal (y=0)) pt" };
+    for (operations) |operation| {
+        var result = try cmdtest.run(std.testing.io, .{
+            .argv = &[_][]const u8{ zsat_path, "draw", "--out", "/dev/null", "-s", "e0:{poly2d}", "-o", operation },
+            .stdin = "[[{(0,0)},{(1,0)},{(1,1)}]]",
+        });
+        defer result.deinit();
+
+        try testing.expectEqual(std.process.Child.Term{ .exited = 1 }, result.term);
+        try testing.expect(std.mem.containsAtLeast(u8, result.stderr, 1, "pt2d/poly2d"));
+    }
+    // Rejected operations identify both point-like types.
+}
+
 test "zsat draw poly2d polar" {
     defer cleanupOutputFiles();
     const argv = &[_][]const u8{ zsat_path, "draw", "--out", "/dev/null", "-s", "e0:{poly2d polar fill:[c:blue]}", "-o", "(pt) -> pt" };
@@ -2041,6 +2120,25 @@ test "zsat draw poly2d pentagon tutorial example matches figure" {
 
     try testing.expectEqualSlices(u8, expected_png, actual_png);
     // Pentagon command reproduces its tutorial figure.
+}
+
+test "zsat draw poly2d seven-vertex tutorial example matches figure" {
+    const filename = "poly_seven_vertex_tutorial.png";
+    defer std.Io.Dir.cwd().deleteFile(std.testing.io, filename) catch {};
+    var result = try cmdtest.run(std.testing.io, .{
+        .argv = &[_][]const u8{ zsat_path, "draw", "--out", filename, "-s", "e0:{poly2d}" },
+        .stdin = "[[{(1,0)},{(0.222521,0.974928)},{(-0.900969,0.433884)},{(-0.62349,-0.781831)},{(0.62349,-0.781831)},{(0.900969,0.433884)},{(-0.222521,0.974928)}]]",
+    });
+    defer result.deinit();
+    try testing.expectEqual(@as(u8, 0), result.code);
+
+    const actual_png = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, filename, testing.allocator, .limited(1 << 20));
+    defer testing.allocator.free(actual_png);
+    const expected_png = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "Tutorials/fig74.png", testing.allocator, .limited(1 << 20));
+    defer testing.allocator.free(expected_png);
+
+    try testing.expectEqualSlices(u8, expected_png, actual_png);
+    // Seven-vertex command reproduces its tutorial figure.
 }
 
 test "zsat draw poly2d debug shows serialized style" {
@@ -2491,6 +2589,11 @@ test "zsat draw objects --help" {
     try testing.expect(std.mem.containsAtLeast(u8, result.stdout, 1, "background"));
     try testing.expect(std.mem.containsAtLeast(u8, result.stdout, 1, "zsat draw vec2d --help"));
     try testing.expect(std.mem.containsAtLeast(u8, result.stdout, 1, "zsat draw pt2d --help"));
+    try testing.expect(std.mem.containsAtLeast(u8, result.stdout, 1, "poly2d"));
+    try testing.expect(std.mem.containsAtLeast(u8, result.stdout, 1, "zsat draw poly2d --help"));
+    try testing.expect(std.mem.containsAtLeast(u8, result.stdout, 1, "zsat draw poly2d style --help"));
+    try testing.expect(std.mem.containsAtLeast(u8, result.stdout, 1, "zsat draw poly2d output --help"));
+    // Objects overview includes every polygon topic.
 }
 
 test "zsat draw background --help" {

@@ -840,7 +840,7 @@ pub fn register(init_opts: zli.InitOptions) !*zli.Command {
 
     const poly2d_output_cmd = try zli.Command.init(init_opts, .{
         .name = "output",
-        .description = "Output transformations: anchor, rotate, scale, mirror, center",
+        .description = "Output transformations: anchor, shift, rotate, mirror, project, center",
         .help = draw_help.poly2d_output_help,
     }, draw_help.printHelpExec);
 
@@ -1667,8 +1667,8 @@ fn friendlyErrorMessage(err: anyerror) []const u8 {
         error.TextHoleCountMismatch => Text.textHoleErrorDetail() orelse "Error: the number of values given for a text object in --outputs does not match the number of '{}' holes in the value defined for it in --styles.",
         error.AxisBaseInvalid => Axis.axisBaseErrorDetail() orelse "Error: an axis definition references a base axis that is not defined in --styles (the base must be declared before the axis that inherits from it).",
         error.AxisReferenceInvalid => referenceErrorDetail orelse "Error: an output references an axis object that was not defined in --styles.",
-        error.PointScaleNotSupported => "Error: the 'scale' output transformation does not make sense for point (pt2d) output. Remove 'scale' from your --outputs argument.",
-        error.PointOrthogonalNotSupported => "Error: the 'orthogonal' output transformation does not make sense for point (pt2d) output. Remove 'orthogonal' from your --outputs argument.",
+        error.PointScaleNotSupported => "Error: the 'scale' output transformation does not make sense for point-like (pt2d/poly2d) output. Remove 'scale' from your --outputs argument.",
+        error.PointOrthogonalNotSupported => "Error: the 'orthogonal' output transformation does not make sense for point-like (pt2d/poly2d) output. Remove 'orthogonal' from your --outputs argument.",
         error.PolygonOutputShapeUnsupported => "Error: the polygon output changed its vertex count in an unsupported way.",
         error.PolygonGeometryUnavailable => "Error: transformed polygon geometry is unavailable; the input row must contain exactly one polygon group.",
         error.InvalidOpacity => "Error: opacity must be between 0 and 100.",

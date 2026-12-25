@@ -1032,6 +1032,13 @@ echo '[[{(1,0)},{(0.309017,0.951057)},{(-0.809017,0.587785)},{(-0.809017,-0.5877
 ```
 <img src="fig73.png" width="332" style="border: 2px solid grey;">
 
+A seven-vertex polygon can be written the same way, preserving the order of the `(x, y)` vertices:
+
+```bash
+echo '[[{(1,0)},{(0.222521,0.974928)},{(-0.900969,0.433884)},{(-0.62349,-0.781831)},{(0.62349,-0.781831)},{(0.900969,0.433884)},{(-0.222521,0.974928)}]]' | zsat draw -s 'e0:{poly2d}'
+```
+<img src="fig74.png" width="332" style="border: 2px solid grey;">
+
 
 ## Persistent styles
 

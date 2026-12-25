@@ -331,11 +331,11 @@ pub const poly2d_help =
     \\  [[ptsA],[ptsB]]                      -- two polygons, one style
     \\
     \\  The ring is always closed; repeating the first point at the end is
-    \\  allowed and harmless.
+    \\  allowed. Repeated vertices still contribute to centroid calculations.
     \\
     \\Coordinate systems:
     \\  xy     -- values are (x, y) in Cartesian space
-    \\  polar  -- values are (r, phi) where phi is an angle
+    \\  polar  -- values are (r, phi) where phi is an angle in degrees
     \\
     \\Every polygon in a row shares the same style. A style has three independent
     \\aspects: `line` (outline), `fill` (interior) and `point` (vertex markers).
@@ -378,11 +378,20 @@ pub const poly2d_style_help =
     \\
     \\COORDINATE SYSTEM (default: xy):
     \\  xy     -- values are (x, y) Cartesian coordinates
-    \\  polar  -- values are (r, phi) where phi is an angle
+    \\  polar  -- values are (r, phi) where phi is an angle in degrees
+    \\
+    \\ORIENTATION (default: fixed):
+    \\  fixed | origin | coord
+    \\         -- transformation frame; pure polygon anchors translate the
+    \\            complete shape so its vertex-average centroid hits the target
+    \\
+    \\STEPS (default: last):
+    \\  last   -- draw only the final polygon state
+    \\  all    -- draw every retained polygon state, including intermediates
     \\
     \\BLOCKS (comma-separated, each optional):
-    \\  line:[...]  -- the outline (stroke). Omit the block, or write line:none,
-    \\                 to draw no outline.
+    \\  line:[...]  -- the outline (stroke). Omitting the block uses the default
+    \\                 black outline; write line:none to draw no outline.
     \\  fill:[...]  -- the interior. Fill is ON by default; write fill:none
     \\                 (or o:0) to draw no interior.
     \\  point:[...] -- a marker on every vertex. Off by default; write the
@@ -390,7 +399,8 @@ pub const poly2d_style_help =
     \\                 markers off while keeping their shape/size.
     \\
     \\LINE attributes inside line:[...] (same as vec2d):
-    \\  l:N      -- outline width in output pixels (default: 10)
+    \\  l:N      -- outline width in normalized units; use lO:N for output
+    \\              pixels (default: lO:10)
     \\  c:NAME   -- outline color, any CSS color name (default: black)
     \\  o:N      -- outline opacity, 0..100 (default: 100)
     \\  e:MODE   -- line cap: butt | round | square (default: butt)
@@ -436,19 +446,22 @@ pub const poly2d_output_help =
     \\Available operations for polygons:
     \\
     \\  anchor POINT      -- move the polygon so its centroid lands on POINT
+    \\  shift VECTOR      -- translate every vertex by VECTOR
     \\  rotate ANGLE around POINT  -- rotate counter-clockwise by ANGLE degrees
     \\  mirror (LINE)     -- reflect the polygon across LINE
+    \\  project TARGET    -- project every vertex onto TARGET; the resulting
+    \\                       ring may be degenerate
     \\  center            -- replace the polygon with its centroid
     \\
     \\Operations that do NOT make sense for polygons and are rejected:
     \\  scale SX,SY       -- a point carries no magnitude to scale
     \\  orthogonal TARGET -- a point carries no direction for an orthogonal component
-    \\  project TARGET    -- a polygon has no single direction to project
     \\
     \\Shorthand forms:
     \\  a   -- anchor
     \\  r   -- rotate
     \\  m   -- mirror
+    \\  p   -- project
     \\  c   -- center
     \\  s/sh-- shift (translate)
     \\
@@ -466,6 +479,7 @@ pub const poly2d_output_help =
     \\  (pt) -> (a {(0,0)}) pt              -- shift so the centroid lands on (0,0)
     \\  (pt) -> (r [90 a (0% self)] & a {(0,0)}) pt  -- rotate 90 degrees
     \\  (pt) -> (m (y=x) & a {(0,0)}) pt    -- mirror across y=x
+    \\  (pt) -> (p (y=0)) pt                -- project all vertices onto y=0
 ;
 
 /// Help text for `zsat draw point --help`
@@ -773,6 +787,12 @@ pub const objects_help =
     \\       Point input format, markers, and style attributes
     \\  zsat draw pt2d style --help
     \\       Point style attributes: shape, size, color, opacity
+    \\  zsat draw poly2d --help
+    \\       Polygon input format, rings, and coordinate systems
+    \\  zsat draw poly2d style --help
+    \\       Polygon fill, outline, vertex markers, orientation, and steps
+    \\  zsat draw poly2d output --help
+    \\       Polygon transformations: anchor, shift, rotate, mirror, project, center
     \\  zsat draw point --help
     \\       How to define points: explicit coordinates or references
     \\  zsat draw line --help

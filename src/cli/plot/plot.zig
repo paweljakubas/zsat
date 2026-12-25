@@ -848,7 +848,7 @@ fn resolveStyle(context: *z2d.Context, styles: anytype, mappings: anytype, row_i
             if (attrs.lineJoin) |join| {
                 ls.join_mode = switch (join.value) {
                     .none => .miter,
-                    .mitter => .miter,
+                    .miter => .miter,
                     .round => .round,
                     .bevel => .bevel,
                 };

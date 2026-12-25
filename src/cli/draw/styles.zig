@@ -151,7 +151,7 @@ pub const LineCapType = struct {
 
 pub const LineJoin = enum {
     none,
-    mitter,
+    miter,
     round,
     bevel,
 };
@@ -687,11 +687,12 @@ test "LineCapTypeParserTyped" {
 
 //LineJoin parser
 const lineJoinTypeParserRaw =
-    mecha.combine(.{ mecha.oneOf(.{ mecha.string("join"), mecha.string("j") }).discard(), common.skipWhitespace, mecha.ascii.char(':').discard(), common.skipWhitespace, mecha.oneOf(.{ mecha.string("none"), mecha.string("n"), mecha.string("mitter"), mecha.string("m"), mecha.string("round"), mecha.string("r"), mecha.string("bevel"), mecha.string("b") }) });
+    mecha.combine(.{ mecha.oneOf(.{ mecha.string("join"), mecha.string("j") }).discard(), common.skipWhitespace, mecha.ascii.char(':').discard(), common.skipWhitespace, mecha.oneOf(.{ mecha.string("none"), mecha.string("n"), mecha.string("miter"), mecha.string("mitter"), mecha.string("m"), mecha.string("round"), mecha.string("r"), mecha.string("bevel"), mecha.string("b") }) });
 const lineJoinTypeParserRawP = @TypeOf(lineJoinTypeParserRaw);
 const LineJoinT = enum {
     none,
     n,
+    miter,
     mitter,
     m,
     round,
@@ -709,8 +710,8 @@ fn toLineJoinType(_: std.mem.Allocator, res: lineJoinTypeParserRawP.T) mecha.Con
         const switchRes: LineJoin = switch (validT) {
             .none => .none,
             .n => .none,
-            .mitter => .mitter,
-            .m => .mitter,
+            .miter, .mitter => .miter,
+            .m => .miter,
             .round => .round,
             .r => .round,
             .bevel => .bevel,
@@ -734,8 +735,8 @@ fn toLineJoinUnion(_: std.mem.Allocator, res: lineJoinTypeParserRawP.T) mecha.Co
         const switchRes: LineJoin = switch (validT) {
             .none => .none,
             .n => .none,
-            .mitter => .mitter,
-            .m => .mitter,
+            .miter, .mitter => .miter,
+            .m => .miter,
             .round => .round,
             .r => .round,
             .bevel => .bevel,
@@ -763,6 +764,14 @@ test "LineJoinTypeParserTyped" {
 
     const r3 = try lineJoinTypeParserTyped.parse(a, "j  :  b");
     try testing.expectEqual(LineJoinType{ .value = .bevel }, r3.value.ok);
+
+    const r4 = try lineJoinTypeParserTyped.parse(a, "j:miter");
+    try testing.expectEqual(LineJoinType{ .value = .miter }, r4.value.ok);
+    const r5 = try lineJoinTypeParserTyped.parse(a, "j:mitter");
+    try testing.expectEqual(LineJoinType{ .value = .miter }, r5.value.ok);
+    const r6 = try lineJoinTypeParserTyped.parse(a, "join:m");
+    try testing.expectEqual(LineJoinType{ .value = .miter }, r6.value.ok);
+    // Canonical and legacy spellings agree.
 }
 
 //LineDashing parser
