@@ -2163,19 +2163,47 @@ test "zsat draw poly2d implicit datum routes polygon rows" {
     try testing.expect(std.mem.indexOf(u8, result.stdout, "poly2d") != null);
 }
 
-test "zsat draw poly2d rejects ambiguous groups without raw fallback" {
-    const filename = "poly_ambiguous.png";
+test "zsat draw poly2d multiple groups match combined rings" {
+    const filenames = [_][]const u8{ "poly_groups.png", "poly_groups_expected.png" };
+    defer for (filenames) |f| std.Io.Dir.cwd().deleteFile(std.testing.io, f) catch {};
+    const grouped = "[[{(0,0)},{(2,0)},{(0,2)}]],[[{(3,1)},{(4,1)},{(4,2)}]]";
+    const combined = "[[{(0,0)},{(2,0)},{(0,2)}],[{(3,1)},{(4,1)},{(4,2)}]]";
+    const style = "e0:{poly2d line:[lO:2], fill:[c:red, o:50], point:[sh:square, s:6, c:blue]}";
+
+    var groups = try cmdtest.run(std.testing.io, .{
+        .argv = &[_][]const u8{ zsat_path, "draw", "--out", filenames[0], "-s", style, "-o", "(pt) -> (sh [[1,-1]]) pt" },
+        .stdin = grouped,
+    });
+    defer groups.deinit();
+    var expected = try cmdtest.run(std.testing.io, .{
+        .argv = &[_][]const u8{ zsat_path, "draw", "--out", filenames[1], "-s", style, "-o", "(pt) -> (sh [[1,-1]]) pt" },
+        .stdin = combined,
+    });
+    defer expected.deinit();
+
+    try testing.expectEqual(@as(u8, 0), groups.code);
+    try testing.expectEqual(@as(u8, 0), expected.code);
+    const groups_png = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, filenames[0], testing.allocator, .limited(1 << 20));
+    defer testing.allocator.free(groups_png);
+    const expected_png = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, filenames[1], testing.allocator, .limited(1 << 20));
+    defer testing.allocator.free(expected_png);
+
+    try testing.expectEqualSlices(u8, expected_png, groups_png);
+    // Multiple groups transform exactly like combined rings.
+}
+
+test "zsat draw poly2d mixed rows fail without raw fallback" {
+    const filename = "poly_mixed.png";
     defer std.Io.Dir.cwd().deleteFile(std.testing.io, filename) catch {};
-    const argv = &[_][]const u8{ zsat_path, "draw", "--out", filename, "-s", "e0:{poly2d}", "-o", "(pt) -> pt" };
     var result = try cmdtest.run(std.testing.io, .{
-        .argv = argv,
-        .stdin = "[[{(0,0)},{(1,0)},{(1,1)}]],[[{(2,2)},{(3,2)},{(3,3)}]]",
+        .argv = &[_][]const u8{ zsat_path, "draw", "--out", filename, "-s", "e0:{poly2d}" },
+        .stdin = "[[{(0,0)},{(1,0)},{(1,1)}]],[[1,1]]",
     });
     defer result.deinit();
 
-    try testing.expect(result.code != 0);
-    try testing.expect(std.mem.containsAtLeast(u8, result.stderr, 1, "transformed polygon geometry is unavailable"));
-    // Ambiguous input fails explicitly.
+    try testing.expectEqual(std.process.Child.Term{ .exited = 1 }, result.term);
+    try testing.expect(std.mem.containsAtLeast(u8, result.stderr, 1, "only polygon groups"));
+    // Mixed polygon and non-polygon rows fail explicitly.
 }
 
 test "zsat draw poly2d rejects invalid opacity without panic" {

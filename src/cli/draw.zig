@@ -1670,7 +1670,7 @@ fn friendlyErrorMessage(err: anyerror) []const u8 {
         error.PointScaleNotSupported => "Error: the 'scale' output transformation does not make sense for point-like (pt2d/poly2d) output. Remove 'scale' from your --outputs argument.",
         error.PointOrthogonalNotSupported => "Error: the 'orthogonal' output transformation does not make sense for point-like (pt2d/poly2d) output. Remove 'orthogonal' from your --outputs argument.",
         error.PolygonOutputShapeUnsupported => "Error: the polygon output changed its vertex count in an unsupported way.",
-        error.PolygonGeometryUnavailable => "Error: transformed polygon geometry is unavailable; the input row must contain exactly one polygon group.",
+        error.PolygonGeometryUnavailable => "Error: transformed polygon geometry is unavailable; poly2d input rows must contain only polygon groups.",
         error.InvalidOpacity => "Error: opacity must be between 0 and 100.",
         else => "Error: an unexpected error occurred.",
     };

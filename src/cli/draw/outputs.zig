@@ -2760,6 +2760,44 @@ test "poly2d rotate mirror and power preserve ring membership" {
     try expectPolygonPoint(.{ .x = 5, .y = 2 }, powered_steps[0].rings[1][1]);
 }
 
+test "poly2d multiple groups share one ordered ring template" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+
+    const ring_a = [_]inputs.Point{ .{ .x = 0, .y = 0 }, .{ .x = 1, .y = 0 }, .{ .x = 0, .y = 1 } };
+    const ring_b = [_]inputs.Point{ .{ .x = 2, .y = 2 }, .{ .x = 3, .y = 2 } };
+    const ring_c = [_]inputs.Point{.{ .x = 4, .y = 4 }};
+    const rings_a = [_][]const inputs.Point{&ring_a};
+    const rings_b = [_][]const inputs.Point{ &ring_b, &ring_c };
+    const row = inputs.InputElementRow{ .row = &[2]inputs.InputElement{ .{ .polygon = &rings_a }, .{ .polygon = &rings_b } } };
+    const inp = inputs.Inputs{ .input = &[1]inputs.InputElementRow{row} };
+
+    const result = try transformPolygonForTest(a, inp, "(pt) -> (sh [[1,-1]]) pt", .fixed, .all);
+    const steps = result.polygonSteps.?;
+    try testing.expectEqual(@as(usize, 2), steps.len);
+    try testing.expectEqual(@as(usize, 12), result.operation.ops.len);
+    for (steps) |step| {
+        try testing.expectEqual(@as(usize, 3), step.rings.len);
+        try testing.expectEqual(@as(usize, 3), step.rings[0].len);
+        try testing.expectEqual(@as(usize, 2), step.rings[1].len);
+        try testing.expectEqual(@as(usize, 1), step.rings[2].len);
+    }
+    try expectPolygonPoint(.{ .x = 0, .y = 0 }, steps[0].rings[0][0]);
+    try expectPolygonPoint(.{ .x = 2, .y = 2 }, steps[0].rings[1][0]);
+    try expectPolygonPoint(.{ .x = 4, .y = 4 }, steps[0].rings[2][0]);
+    try expectPolygonPoint(.{ .x = 1, .y = -1 }, steps[1].rings[0][0]);
+    try expectPolygonPoint(.{ .x = 3, .y = 1 }, steps[1].rings[1][0]);
+    try expectPolygonPoint(.{ .x = 5, .y = 3 }, steps[1].rings[2][0]);
+
+    const centered = try transformPolygonForTest(a, inp, "(pt) -> (c) pt", .fixed, .last);
+    const centered_steps = centered.polygonSteps.?;
+    try testing.expectEqual(@as(usize, 1), centered_steps.len);
+    try testing.expectEqual(@as(usize, 1), centered_steps[0].rings.len);
+    try expectPolygonPoint(.{ .x = 10.0 / 6.0, .y = 9.0 / 6.0 }, centered_steps[0].rings[0][0]);
+    // Both groups retain source order and share centroid calculations.
+}
+
 test "connectionParser with text items" {
     var arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
     defer arena.deinit();
@@ -3851,26 +3889,43 @@ test "flattenPolylinesToOps" {
     // polylines should be freed by flattenPolylinesToOps — don't free them here
 }
 
-/// Returns the ring template for rows consisting of exactly one polygon group.
-/// Other layouts retain their generic point behavior but do not claim to have a
-/// single unambiguous polygon template.
-fn polygonTemplate(inp: inputs.Inputs, idx: usize) ?[]const []const inputs.Point {
+/// Returns all rings in source order for a row containing only polygon groups.
+/// A single group is borrowed directly; multiple groups are flattened into a
+/// newly allocated ring-index slice without copying any vertices. Mixed rows
+/// retain their generic point behavior but have no polygon template.
+fn polygonTemplate(allocator: std.mem.Allocator, inp: inputs.Inputs, idx: usize) ToExplicitPointError!?[]const []const inputs.Point {
     if (idx >= inp.input.len) return null;
     var template: ?[]const []const inputs.Point = null;
+    var ring_count: usize = 0;
+    var group_count: usize = 0;
     for (inp.input[idx].row) |elem| {
         switch (elem) {
             .polygon => |rings| {
-                if (template != null) return null;
-                template = rings;
+                if (template == null) template = rings;
+                ring_count += rings.len;
+                group_count += 1;
             },
             else => return null,
         }
     }
-    return template;
+    if (group_count <= 1) return template;
+
+    const combined = try allocator.alloc([]const inputs.Point, ring_count);
+    var next: usize = 0;
+    for (inp.input[idx].row) |elem| {
+        switch (elem) {
+            .polygon => |rings| for (rings) |ring| {
+                combined[next] = ring;
+                next += 1;
+            },
+            else => unreachable,
+        }
+    }
+    return combined;
 }
 
 fn rawPolygonSteps(allocator: std.mem.Allocator, inp: inputs.Inputs, idx: usize) ToExplicitPointError!?[]const PolygonStep {
-    const template = polygonTemplate(inp, idx) orelse return null;
+    const template = (try polygonTemplate(allocator, inp, idx)) orelse return null;
     const steps = try allocator.alloc(PolygonStep, 1);
     steps[0] = .{ .rings = template };
     return steps;
@@ -3886,7 +3941,7 @@ fn polygonStepsFromPolylines(
     inp: inputs.Inputs,
     idx: usize,
 ) ToExplicitPointError!?[]const PolygonStep {
-    const template = polygonTemplate(inp, idx) orelse return null;
+    const template = (try polygonTemplate(allocator, inp, idx)) orelse return null;
     var total_points: usize = 0;
     for (template) |ring| total_points += ring.len;
 
@@ -4966,7 +5021,7 @@ fn processPointRowAnchors(allocator: std.mem.Allocator, inp: inputs.Inputs, idx:
         cur_poly = next;
     }
 
-    const keep_original = plot_steps == .all and polygonTemplate(inp, idx) != null;
+    const keep_original = plot_steps == .all and (try polygonTemplate(allocator, inp, idx)) != null;
     const step_count: usize = if (keep_original) 2 else 1;
     const polylines = try allocator.alloc([]inputs.Point, step_count);
     if (keep_original) {
@@ -5826,7 +5881,7 @@ pub fn toExplicitPoint(allocator: std.mem.Allocator, inp: inputs.Inputs, outputs
             // A polygon has no vector frame for `coord` to reorient. Treat its
             // anchors as centroid translations, just like the other point rows,
             // and retain the complete transformed rings.
-            if (polygonTemplate(inp, idx) != null) {
+            if ((try polygonTemplate(allocator, inp, idx)) != null) {
                 result_pairs[idx] = try processPointRowAnchors(allocator, inp, idx, pair, coordinate_type, orientation, plot_steps);
                 continue;
             }
@@ -5871,7 +5926,7 @@ pub fn toExplicitPoint(allocator: std.mem.Allocator, inp: inputs.Inputs, outputs
     }
 
     const resolved = try resolveNonPointReferences(allocator, inp, outputs, orientation);
-    if (polygonTemplate(inp, output_idx) != null) {
+    if ((try polygonTemplate(allocator, inp, output_idx)) != null) {
         const result_pairs = try allocator.alloc(OutputTransformationPair, resolved.transformationPairs.len);
         @memcpy(result_pairs, resolved.transformationPairs);
         result_pairs[output_idx] = try processPointRowAnchors(allocator, inp, output_idx, resolved.transformationPairs[output_idx], coordinate_type, orientation, plot_steps);

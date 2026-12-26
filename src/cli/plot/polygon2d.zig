@@ -100,14 +100,29 @@ pub fn resolvePolygon2d(allocator: std.mem.Allocator, style_defs: anytype, mappi
 
     if (row_idx >= input_data.input.len) return null;
 
-    var rings: ?[]const []const Point = null;
+    var ring_count: usize = 0;
     for (input_data.input[row_idx].row) |elem| {
         switch (elem) {
-            .polygon => |src| rings = try copyRings(allocator, src),
+            .polygon => |src| ring_count += src.len,
             else => {},
         }
     }
-    const polys = rings orelse return null;
+    if (ring_count == 0) return null;
+
+    const polys = try allocator.alloc([]const Point, ring_count);
+    var next: usize = 0;
+    for (input_data.input[row_idx].row) |elem| {
+        switch (elem) {
+            .polygon => |src| {
+                const copied = try copyRings(allocator, src);
+                for (copied) |ring| {
+                    polys[next] = ring;
+                    next += 1;
+                }
+            },
+            else => {},
+        }
+    }
 
     var fill = FillStyle{
         .rgb = .{ .r = 128, .g = 128, .b = 128 },
@@ -446,6 +461,33 @@ test "resolvePolygon2d point fallbacks" {
     try testing.expectEqual(@as(u8, 0), pg.point.?.rgb.r);
     try testing.expectEqual(@as(u8, 255), pg.point.?.rgb.b);
     try testing.expectEqual(@as(u8, 80), pg.point.?.opacity);
+}
+
+test "resolvePolygon2d combines groups in source order" {
+    const TestMapping = struct { from: usize, to: usize };
+    const TestPoint = struct { x: f32, y: f32 };
+    const TestElem = union(enum) { polygon: []const []const TestPoint, other: void };
+    const TestRow = struct { row: []const TestElem };
+    const TestInputs = struct { input: []const TestRow };
+
+    const style_defs = [_]TestStyle{.{ .styleNumber = 0, .styleValue = .{ .styleType = .poly2d, .attributes = null } }};
+    const mappings = [_]TestMapping{.{ .from = 0, .to = 0 }};
+    const ring_a = [_]TestPoint{ .{ .x = 1, .y = 2 }, .{ .x = 3, .y = 4 } };
+    const ring_b = [_]TestPoint{.{ .x = 5, .y = 6 }};
+    const rings_a = [_][]const TestPoint{&ring_a};
+    const rings_b = [_][]const TestPoint{&ring_b};
+    const input_data = TestInputs{ .input = &[1]TestRow{.{ .row = &[2]TestElem{ .{ .polygon = &rings_a }, .{ .polygon = &rings_b } } }} };
+
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const pg = (try resolvePolygon2d(arena.allocator(), &style_defs, &mappings, 0, &input_data)).?;
+
+    try testing.expectEqual(@as(usize, 2), pg.rings.len);
+    try testing.expectEqual(@as(usize, 2), pg.rings[0].len);
+    try testing.expectEqual(@as(usize, 1), pg.rings[1].len);
+    try testing.expectEqual(@as(f32, 1), pg.rings[0][0].x);
+    try testing.expectEqual(@as(f32, 6), pg.rings[1][0].y);
+    // Resolver keeps every group, not only the last.
 }
 
 test "resolvePolygon2d skips non-poly2d and empty rows" {
