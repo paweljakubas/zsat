@@ -72,6 +72,7 @@ Available commands:
   border            How to define pane borders: width, opacity, and color
   color             Available color names for line color
   line              How to define lines for the mirror transformation
+  m2d               Matrix2d grid: input shape, cell layout, and shade buckets
   objects           Overview of objects and concepts you can explore
   point             How to define points: explicit coordinates or references
   poly2d            2D polygon data format: input shape, fill, outline, and vertex markers

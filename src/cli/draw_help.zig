@@ -774,6 +774,43 @@ pub const angle_help =
     \\  r [2p a (beg self)]               -- full 360-degree rotation
 ;
 
+/// Help text for `zsat draw m2d --help`
+pub const m2d_help =
+    \\Matrix2d grid: numeric matrix rendered over the whole plot surface.
+    \\
+    \\INPUT:
+    \\  dimRow dimCol $ num1 num2 ... numRow*Col
+    \\
+    \\  dimRow and dimCol are positive integers; exactly dimRow * dimCol
+    \\  whitespace-separated numbers follow the `$` delimiter. Integers and
+    \\  decimal or scientific floats are accepted, including negative values.
+    \\  Entries fill the matrix row by row, from top to bottom.
+    \\
+    \\The surface of m x n pixels is divided into dimRow by dimCol rectangles,
+    \\each m/dimRow by n/dimCol pixels, with no border line.
+    \\
+    \\SHADES:
+    \\  The minimum and maximum values split the range into `fillNum` equal
+    \\  buckets. The highest bucket gets full fill color, the lowest gets
+    \\  opacity 0, and intermediate buckets get evenly spaced opacity.
+    \\
+    \\Example:
+    \\  printf '2 3 $ 0 1 2 3 4 5\n' | zsat draw -s 'e0:{m2d}' -p 'p0:{size: 600x600}'
+    \\
+    \\See `zsat draw m2d style --help` for style attributes.
+    \\Output transformations are not applied to matrix rows.
+;
+
+/// Help text for `zsat draw m2d style --help`
+pub const m2d_style_help =
+    \\Matrix2d style: `eN:{m2d [fill:[c:COLOR, n:SHADE-COUNT]]}`
+    \\
+    \\  fill:[c:COLOR, n:N] -- fill color (default black) and number of
+    \\                         buckets (default 2, minimum 2)
+    \\
+    \\Defaults: fill color black, 2 shades, no cell border.
+;
+
 /// Help text for `zsat draw objects --help`
 pub const objects_help =
     \\The `draw` command works with geometric objects and concepts.
@@ -795,6 +832,10 @@ pub const objects_help =
     \\       Polygon fill, outline, vertex markers, orientation, and steps
     \\  zsat draw poly2d output --help
     \\       Polygon transformations: anchor, shift, rotate, mirror, project, center
+    \\  zsat draw m2d --help
+    \\       Matrix2d input format, grid cells, and shade buckets
+    \\  zsat draw m2d style --help
+    \\       Matrix2d fill color and shade count
     \\  zsat draw point --help
     \\       How to define points: explicit coordinates or references
     \\  zsat draw line --help

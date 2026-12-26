@@ -1855,6 +1855,45 @@ test "zsat draw poly2d output --help" {
     // Projection is supported; scale and orthogonal remain rejected.
 }
 
+test "zsat draw m2d --help" {
+    defer cleanupOutputFiles();
+    const argv = &[_][]const u8{ zsat_path, "draw", "m2d", "--help" };
+    var result = try cmdtest.run(std.testing.io, .{ .argv = argv });
+    defer result.deinit();
+
+    try testing.expectEqual(std.process.Child.Term{ .exited = 0 }, result.term);
+    try testing.expect(std.mem.containsAtLeast(u8, result.stdout, 1, "dimRow dimCol $"));
+    try testing.expect(std.mem.containsAtLeast(u8, result.stdout, 1, "no border line"));
+    try testing.expect(std.mem.containsAtLeast(u8, result.stdout, 1, "fillNum"));
+    try testing.expect(std.mem.containsAtLeast(u8, result.stdout, 1, "minimum and maximum"));
+    try testing.expect(std.mem.containsAtLeast(u8, result.stdout, 1, "m2d style --help"));
+    // Matrix help documents input grammar and bucket shading.
+}
+
+test "zsat draw m2d style --help" {
+    defer cleanupOutputFiles();
+    const argv = &[_][]const u8{ zsat_path, "draw", "m2d", "style", "--help" };
+    var result = try cmdtest.run(std.testing.io, .{ .argv = argv });
+    defer result.deinit();
+
+    try testing.expectEqual(std.process.Child.Term{ .exited = 0 }, result.term);
+    try testing.expect(std.mem.containsAtLeast(u8, result.stdout, 1, "fill:[c:COLOR, n:SHADE-COUNT]"));
+    try testing.expect(std.mem.containsAtLeast(u8, result.stdout, 1, "black"));
+    try testing.expect(std.mem.containsAtLeast(u8, result.stdout, 1, "minimum 2"));
+    // Matrix style help documents fill color and shade count.
+}
+
+test "zsat draw objects --help lists m2d" {
+    defer cleanupOutputFiles();
+    const argv = &[_][]const u8{ zsat_path, "draw", "objects", "--help" };
+    var result = try cmdtest.run(std.testing.io, .{ .argv = argv });
+    defer result.deinit();
+
+    try testing.expectEqual(std.process.Child.Term{ .exited = 0 }, result.term);
+    try testing.expect(std.mem.containsAtLeast(u8, result.stdout, 1, "zsat draw m2d --help"));
+    try testing.expect(std.mem.containsAtLeast(u8, result.stdout, 1, "zsat draw m2d style --help"));
+}
+
 test "zsat draw with poly2d style" {
     defer cleanupOutputFiles();
     const argv = &[_][]const u8{ zsat_path, "draw", "--out", "/dev/null", "-s", "e0:{poly2d fill:[c:red, o:50]}", "-o", "(pt) -> pt" };

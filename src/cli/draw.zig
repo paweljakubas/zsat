@@ -848,6 +848,21 @@ pub fn register(init_opts: zli.InitOptions) !*zli.Command {
     try poly2d_cmd.addCommand(poly2d_output_cmd);
     try cmd.addCommand(poly2d_cmd);
 
+    const m2d_cmd = try zli.Command.init(init_opts, .{
+        .name = "m2d",
+        .description = "Matrix2d grid: input shape, cell layout, and shade buckets",
+        .help = draw_help.m2d_help,
+    }, draw_help.printHelpExec);
+
+    const m2d_style_cmd = try zli.Command.init(init_opts, .{
+        .name = "style",
+        .description = "Matrix2d fill color and shade count",
+        .help = draw_help.m2d_style_help,
+    }, draw_help.printHelpExec);
+
+    try m2d_cmd.addCommand(m2d_style_cmd);
+    try cmd.addCommand(m2d_cmd);
+
     const point_cmd = try zli.Command.init(init_opts, .{
         .name = "point",
         .description = "How to define points: explicit coordinates or references",

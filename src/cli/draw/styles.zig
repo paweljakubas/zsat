@@ -9,6 +9,7 @@ pub const StyleType = enum {
     vec2d,
     pt2d,
     poly2d,
+    m2d,
 
     pub fn defaultStyleType() StyleType {
         return .vec2d;
@@ -132,6 +133,16 @@ pub const FillOpacityType = struct {
     }
 };
 
+pub const FillNumType = struct {
+    value: u8, // Number of shade buckets for matrix2d, at least 2.
+
+    pub fn defaultFillNumType() FillNumType {
+        return FillNumType{
+            .value = 2,
+        };
+    }
+};
+
 pub const LineCap = enum {
     none,
     butt,
@@ -193,6 +204,7 @@ pub const Attributes = struct {
     // just their look -- is what draws them, hence the tri-state enable flag.
     fillColor: ?FillColorType = null,
     fillOpacity: ?FillOpacityType = null,
+    fillNum: ?FillNumType = null,
     pointColor: ?LineColorType = null,
     pointOpacity: ?LineOpacityType = null,
     pointEnabled: ?bool = null,
@@ -223,7 +235,7 @@ fn attributesEmpty(a: Attributes) bool {
     return a.lineWidth == null and a.lineColor == null and a.lineOpacity == null and
         a.lineCap == null and a.lineJoin == null and a.lineDashing == null and
         a.pointShape == null and a.pointSize == null and
-        a.fillColor == null and a.fillOpacity == null and
+        a.fillColor == null and a.fillOpacity == null and a.fillNum == null and
         a.pointColor == null and a.pointOpacity == null and a.pointEnabled == null;
 }
 
@@ -238,6 +250,7 @@ const AttributesUnion = union(enum) {
     pointSize: PointSizeType,
     fillColor: FillColorType,
     fillOpacity: FillOpacityType,
+    fillNum: FillNumType,
     pointColor: LineColorType,
     pointOpacity: LineOpacityType,
     pointEnabled: bool,
@@ -272,7 +285,7 @@ test "styleNumber" {
 }
 
 const styleTypeParserRaw =
-    mecha.combine(.{ common.skipWhitespace, mecha.convert(mecha.oneOf(.{ mecha.string("pt2d"), mecha.string("vec2d"), mecha.string("poly2d") }).asStr(), mecha.toEnum(StyleType)) });
+    mecha.combine(.{ common.skipWhitespace, mecha.convert(mecha.oneOf(.{ mecha.string("pt2d"), mecha.string("vec2d"), mecha.string("poly2d"), mecha.string("m2d") }).asStr(), mecha.toEnum(StyleType)) });
 const styleTypeParserRawP = @TypeOf(styleTypeParserRaw);
 fn toElementTypeUnion(_: std.mem.Allocator, res: styleTypeParserRawP.T) mecha.ConvertError!StyleValueUnion {
     return StyleValueUnion{ .styleType = res };
@@ -298,6 +311,9 @@ test "styleType" {
 
     const r5 = try styleTypeParserRaw.parse(a, "poly2d");
     try testing.expectEqual(.poly2d, r5.value.ok);
+
+    const r6 = try styleTypeParserRaw.parse(a, "m2d");
+    try testing.expectEqual(.m2d, r6.value.ok);
 }
 
 test "styleTypeUnion" {
@@ -945,6 +961,30 @@ fn toFillOpacityUnion(_: std.mem.Allocator, res: lineOpacityTypeParserRawP.T) me
 }
 const fillOpacityUnionParser = lineOpacityTypeParserRaw.convert(toFillOpacityUnion);
 
+const fillNumTypeParserRaw =
+    mecha.combine(.{ mecha.oneOf(.{ mecha.string("fillNum"), mecha.string("n") }).discard(), common.skipWhitespace, mecha.ascii.char(':').discard(), common.skipWhitespace, mecha.int(u8, .{}) });
+const fillNumTypeParserRawP = @TypeOf(fillNumTypeParserRaw);
+fn toFillNumUnion(_: std.mem.Allocator, res: fillNumTypeParserRawP.T) mecha.ConvertError!AttributesUnion {
+    if (res < 2) return error.ConversionFailed;
+    return AttributesUnion{ .fillNum = FillNumType{ .value = res } };
+}
+const fillNumUnionParser = fillNumTypeParserRaw.convert(toFillNumUnion);
+
+test "fillNumUnionParser" {
+    var arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+
+    const r1 = try fillNumUnionParser.parse(a, "n:3");
+    try testing.expectEqual(AttributesUnion{ .fillNum = .{ .value = 3 } }, r1.value.ok);
+
+    const r2 = try fillNumUnionParser.parse(a, "fillNum : 4");
+    try testing.expectEqual(AttributesUnion{ .fillNum = .{ .value = 4 } }, r2.value.ok);
+
+    const r3 = try fillNumUnionParser.parse(a, "n:1");
+    try testing.expect(r3.value == .err or r3.index != 3);
+}
+
 fn toPointColorUnion(_: std.mem.Allocator, res: lineColorTypeParserRawP.T) mecha.ConvertError!AttributesUnion {
     return AttributesUnion{ .pointColor = LineColorType{ .value = res } };
 }
@@ -1057,6 +1097,7 @@ fn manyToAttributes(arena: std.mem.Allocator, fields: []AttributesUnion) mecha.C
         .pointSize => |f| res.pointSize = f,
         .fillColor => |f| res.fillColor = f,
         .fillOpacity => |f| res.fillOpacity = f,
+        .fillNum => |f| res.fillNum = f,
         .pointColor => |f| res.pointColor = f,
         .pointOpacity => |f| res.pointOpacity = f,
         .pointEnabled => |f| res.pointEnabled = f,
@@ -1221,6 +1262,7 @@ const lineBlockAttrsParser = mecha.many(mecha.oneOf(.{
 const fillBlockAttrsParser = mecha.many(mecha.oneOf(.{
     fillColorUnionParser,
     fillOpacityUnionParser,
+    fillNumUnionParser,
 }), .{ .separator = attributeSeparatorParser }).convert(manyToAttributes);
 
 const pointBlockAttrsParser = mecha.many(mecha.oneOf(.{
@@ -1342,6 +1384,7 @@ fn mergeAttributes(dst: *Attributes, src: Attributes) void {
     if (src.pointSize) |v| dst.pointSize = v;
     if (src.fillColor) |v| dst.fillColor = v;
     if (src.fillOpacity) |v| dst.fillOpacity = v;
+    if (src.fillNum) |v| dst.fillNum = v;
     if (src.pointColor) |v| dst.pointColor = v;
     if (src.pointOpacity) |v| dst.pointOpacity = v;
     if (src.pointEnabled) |v| dst.pointEnabled = v;
@@ -1789,6 +1832,15 @@ pub const defaultStyleValue = StyleValue{
     },
 };
 
+pub const m2dDefaultStyleValue = blk: {
+    var sv = defaultStyleValue;
+    sv.styleType = .m2d;
+    sv.attributes.?.lineWidth = LineWidthType{ .reference = .output, .value = 0 };
+    sv.attributes.?.fillColor = FillColorType{ .value = .black };
+    sv.attributes.?.fillNum = FillNumType{ .value = 2 };
+    break :blk sv;
+};
+
 /// The name a style is known by: the one --styles collected it under, or, for a
 /// style parsed on its own, the `eN`/`pN` its number spells. Point styles live
 /// above `pointStyleOffset` in the numbering, which is what tells the two apart.
@@ -1818,10 +1870,13 @@ pub fn resolveStyles(arena: std.mem.Allocator, styles: []const Style) ![]Style {
         var resolved = if (style.styleValue.baseStyle) |base| blk: {
             const base_value = map.get(base) orelse defaultStyleValue;
             var r = base_value;
+            if (style.styleValue.styleType == .m2d and r.styleType != .m2d) {
+                r = m2dDefaultStyleValue;
+            }
             r.baseStyle = null;
             break :blk r;
         } else blk: {
-            var r = defaultStyleValue;
+            var r = if (style.styleValue.styleType == .m2d) m2dDefaultStyleValue else defaultStyleValue;
             r.baseStyle = null;
             break :blk r;
         };
@@ -2078,6 +2133,17 @@ pub fn serializeStyle(allocator: std.mem.Allocator, style: Style) ![]const u8 {
     const ps = sv.plotSteps orelse .last;
     try parts.append(allocator, try std.fmt.allocPrint(allocator, " {s}", .{@tagName(ps)}));
 
+    if (st == .m2d) {
+        const attrs = sv.attributes orelse m2dDefaultStyleValue.attributes.?;
+        const fc = attrs.fillColor orelse FillColorType{ .value = .black };
+        const fn_ = attrs.fillNum orelse FillNumType.defaultFillNumType();
+        try parts.append(allocator, try std.fmt.allocPrint(allocator, " [fill:[c: {s}, n: {}]]}}", .{
+            @tagName(fc.value),
+            fn_.value,
+        }));
+        return try std.mem.join(allocator, "", parts.items);
+    }
+
     // Attributes. A poly2d writes its aspects as sub-blocks, so it returns a
     // line shaped like ` [line:[...], fill:[...], point:[...]]}` instead of the
     // one flat list the other types share.
@@ -2234,7 +2300,18 @@ pub fn serializeStyleMinimal(allocator: std.mem.Allocator, name: []const u8, sty
     var body: std.ArrayList([]const u8) = .empty;
     defer body.deinit(allocator);
 
-    if (style_type == .poly2d) {
+    if (style_type == .m2d) {
+        const m2d_attrs = m2dDefaultStyleValue.attributes.?;
+        var fill_fields: std.ArrayList([]const u8) = .empty;
+        defer fill_fields.deinit(allocator);
+        const fill_color = attrs.fillColor orelse m2d_attrs.fillColor.?;
+        if (fill_color.value != m2d_attrs.fillColor.?.value) try fill_fields.append(allocator, try std.fmt.allocPrint(allocator, "c:{s}", .{@tagName(fill_color.value)}));
+        const fill_num = attrs.fillNum orelse m2d_attrs.fillNum.?;
+        if (fill_num.value != m2d_attrs.fillNum.?.value) try fill_fields.append(allocator, try std.fmt.allocPrint(allocator, "n:{}", .{fill_num.value}));
+        if (fill_fields.items.len > 0) {
+            try body.append(allocator, try std.fmt.allocPrint(allocator, "fill:[{s}]", .{try std.mem.join(allocator, ", ", fill_fields.items)}));
+        }
+    } else if (style_type == .poly2d) {
         // Each aspect gets its own sub-block, and only the parts that differ
         // from the defaults go in: an aspect left alone writes no block at all.
         var line_fields: std.ArrayList([]const u8) = .empty;
@@ -2350,7 +2427,7 @@ pub fn serializeStyleMinimal(allocator: std.mem.Allocator, name: []const u8, sty
     errdefer out.deinit(allocator);
     const parts = try std.mem.join(allocator, " ", head.items);
     const attrs_text = try std.mem.join(allocator, ", ", body.items);
-    if (style_type == .poly2d) {
+    if (style_type == .poly2d or style_type == .m2d) {
         // The sub-blocks bracket themselves, so there is no outer [] around
         // them; the only space needed is the one between the head words and
         // the first block, and only while there are both.
@@ -2368,6 +2445,31 @@ pub fn serializeStyleMinimal(allocator: std.mem.Allocator, name: []const u8, sty
         try out.appendSlice(allocator, try std.fmt.allocPrint(allocator, "{s}:{{{s}{s}[{s}]}}", .{ name, parts, gap, attrs_text }));
     }
     return out.toOwnedSlice(allocator);
+}
+
+test "m2d style defaults and serialization" {
+    var arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+
+    const parsed = try stylesParser.parse(a, "e0:{m2d}");
+    const resolved = (try resolveStyles(a, parsed.value.ok))[0];
+    try testing.expectEqual(StyleType.m2d, resolved.styleValue.styleType.?);
+    try testing.expectEqual(common.ColorName.black, resolved.styleValue.attributes.?.fillColor.?.value);
+    try testing.expectEqual(@as(u8, 2), resolved.styleValue.attributes.?.fillNum.?.value);
+    try testing.expectEqual(@as(u16, 0), resolved.styleValue.attributes.?.lineWidth.?.value);
+    const debug_text = try serializeStyle(a, resolved);
+    try testing.expectEqualStrings("e0:{m2d xy fixed last [fill:[c: black, n: 2]]}", debug_text);
+    const saved = try serializeStyleMinimal(a, "e0", resolved);
+    try testing.expectEqualStrings("e0:{m2d}", saved);
+
+    const custom = try stylesParser.parse(a, "e0:{m2d fill:[c: red, n: 3]}");
+    const resolved_custom = (try resolveStyles(a, custom.value.ok))[0];
+    try testing.expectEqual(common.ColorName.red, resolved_custom.styleValue.attributes.?.fillColor.?.value);
+    try testing.expectEqual(@as(u8, 3), resolved_custom.styleValue.attributes.?.fillNum.?.value);
+    const saved_custom = try serializeStyleMinimal(a, "e0", resolved_custom);
+    try testing.expectEqualStrings("e0:{m2d fill:[c:red, n:3]}", saved_custom);
+    // Shade count starts at two and defaults to black fill.
 }
 
 test "serializeStyleMinimal saves a style that reads back the same" {
@@ -2404,6 +2506,9 @@ test "serializeStyleMinimal saves a style that reads back the same" {
         "e0:{poly2d line:[lO: 0, c: red]}",
         "e0:{poly2d line:none fill:none}",
         "e0:{poly2d point:[none, sh: square, s: 8, c: green]}",
+        "e0:{m2d}",
+        "e0:{m2d fill:[c: red, n: 3]}",
+        "e0:{m2d fill:[n: 4]}",
     };
 
     for (cases) |case| {
