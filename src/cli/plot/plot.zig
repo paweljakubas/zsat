@@ -580,6 +580,18 @@ test "computeBounds" {
     try testing.expectEqual(@as(f32, 7.0), r10.x[1]);
     try testing.expectEqual(@as(f32, -5.0), r10.y[0]);
     try testing.expectEqual(@as(f32, 9.0), r10.y[1]);
+
+    // Polygon steps are already Cartesian, even when the input style is polar.
+    const cartesian_step_ring = &[2]TestVec{ .{ .x = 2.0, .y = 0.0 }, .{ .x = 0.0, .y = 2.0 } };
+    const cartesian_step_rings = &[1][]const TestVec{cartesian_step_ring};
+    const cartesian_steps = &[1]TestPolygonStep{.{ .rings = cartesian_step_rings }};
+    const cartesian_pair = TestStepPair{ .operation = .{ .ops = &op_single }, .polygonSteps = cartesian_steps };
+    const cartesian_outputs = struct { transformationPairs: []const TestStepPair }{ .transformationPairs = &[1]TestStepPair{cartesian_pair} };
+    const r11 = computeBounds(&poly_styles, &cartesian_outputs, &poly_inputs, &[1]enum { coord, origin, fixed }{.fixed}, &[1]CoordinateType{.polar}, &p_mappings);
+    try testing.expectEqual(@as(f32, 0.0), r11.x[0]);
+    try testing.expectEqual(@as(f32, 2.0), r11.x[1]);
+    try testing.expectEqual(@as(f32, 0.0), r11.y[0]);
+    try testing.expectEqual(@as(f32, 2.0), r11.y[1]);
 }
 
 /// Finds the style index for a given input row via datum mappings. Rows without
@@ -661,7 +673,8 @@ fn computeBounds(styles: anytype, outputs: anytype, input_data: anytype, coord_o
         if (polygon2d.isPoly2dStyle(styles, mappings, row_idx)) {
             if (@hasField(@TypeOf(pair), "polygonSteps")) {
                 if (pair.polygonSteps) |steps| {
-                    walkPolygonStepsBounds(steps, &minX, &maxX, &minY, &maxY, &boundsInitialized, coord_type);
+                    // Output steps are canonical Cartesian, including polar input.
+                    walkPolygonStepsBounds(steps, &minX, &maxX, &minY, &maxY, &boundsInitialized, CoordinateType.xy);
                     continue;
                 }
             }
@@ -1764,7 +1777,7 @@ pub fn plot_via_z2d(io: std.Io, parsed_data: anytype, output_path: ?[]const u8) 
                         if (pair.polygonSteps) |steps| {
                             const stroke = polygon2d.Stroke{ .width = style.width, .r = style.r, .g = style.g, .b = style.b, .a = style.a };
                             for (steps) |step| {
-                                try polygon2d.drawPolygon2d(&context, step.rings, origin_x, origin_y, x_scale, y_scale, min_y, max_y, coord_types[row_idx], stroke, pg.fill, pg.point, pixel_scale);
+                                try polygon2d.drawPolygon2d(&context, step.rings, origin_x, origin_y, x_scale, y_scale, min_y, max_y, CoordinateType.xy, stroke, pg.fill, pg.point, pixel_scale);
                             }
                             continue;
                         }

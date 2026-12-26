@@ -1587,8 +1587,9 @@ pub const PoweredCompose = struct {
     compose: Compose,
 };
 
-/// One drawable polygon state. `rings` preserves the input ring boundaries;
-/// operations such as `center` may replace them with a single one-point ring.
+/// One drawable polygon state in Cartesian coordinates. `rings` preserves the
+/// input ring boundaries; operations such as `center` may replace them with a
+/// single one-point ring.
 pub const PolygonStep = struct {
     rings: []const []const inputs.Point,
 };
@@ -2581,6 +2582,19 @@ fn transformPolygonForTest(
     return transformed.transformationPairs[0];
 }
 
+fn transformPolarPolygonForTest(
+    allocator: std.mem.Allocator,
+    inp: inputs.Inputs,
+    output_text: []const u8,
+    orientation: CoordinateOrientation,
+    plot_steps: PlotSteps,
+) !OutputTransformationPair {
+    const parsed = try connectionParser.parse(allocator, output_text);
+    const validated = try validateConnection(allocator, @intCast(parsed.value.ok.outputs.len), parsed.value.ok);
+    const transformed = try toExplicitPointForPoly2d(allocator, inp, validated, orientation, plot_steps, 0, .polar);
+    return transformed.transformationPairs[0];
+}
+
 fn expectPolygonPoint(expected: inputs.Point, actual: inputs.Point) !void {
     try testing.expectApproxEqAbs(expected.x, actual.x, 0.0001);
     try testing.expectApproxEqAbs(expected.y, actual.y, 0.0001);
@@ -2796,6 +2810,62 @@ test "poly2d multiple groups share one ordered ring template" {
     try testing.expectEqual(@as(usize, 1), centered_steps[0].rings.len);
     try expectPolygonPoint(.{ .x = 10.0 / 6.0, .y = 9.0 / 6.0 }, centered_steps[0].rings[0][0]);
     // Both groups retain source order and share centroid calculations.
+}
+
+test "poly2d polar transforms operate in Cartesian space" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+
+    const ring = [_]inputs.Point{ .{ .x = 2, .y = 0 }, .{ .x = 2, .y = 90 }, .{ .x = 0, .y = 0 } };
+    const rings = [_][]const inputs.Point{&ring};
+    const row = inputs.InputElementRow{ .row = &[1]inputs.InputElement{.{ .polygon = &rings }} };
+    const inp = inputs.Inputs{ .input = &[1]inputs.InputElementRow{row} };
+
+    const identity = try transformPolarPolygonForTest(a, inp, "(pt) -> pt", .fixed, .last);
+    const identity_steps = identity.polygonSteps.?;
+    try testing.expectEqual(@as(usize, 1), identity_steps.len);
+    try expectPolygonPoint(.{ .x = 2, .y = 0 }, identity_steps[0].rings[0][0]);
+    try expectPolygonPoint(.{ .x = 0, .y = 2 }, identity_steps[0].rings[0][1]);
+    try expectPolygonPoint(.{ .x = 0, .y = 0 }, identity_steps[0].rings[0][2]);
+
+    const shifted = try transformPolarPolygonForTest(a, inp, "(pt) -> (sh [[1,0]]) pt", .fixed, .all);
+    const shifted_steps = shifted.polygonSteps.?;
+    try testing.expectEqual(@as(usize, 2), shifted_steps.len);
+    try expectPolygonPoint(.{ .x = 2, .y = 0 }, shifted_steps[0].rings[0][0]);
+    try expectPolygonPoint(.{ .x = 3, .y = 0 }, shifted_steps[1].rings[0][0]);
+    try expectPolygonPoint(.{ .x = 1, .y = 2 }, shifted_steps[1].rings[0][1]);
+    try expectPolygonPoint(.{ .x = 1, .y = 0 }, shifted_steps[1].rings[0][2]);
+
+    const anchored = try transformPolarPolygonForTest(a, inp, "(pt) -> (a {(1,1)}) pt", .fixed, .last);
+    const anchored_steps = anchored.polygonSteps.?;
+    try expectPolygonPoint(.{ .x = 7.0 / 3.0, .y = 1.0 / 3.0 }, anchored_steps[0].rings[0][0]);
+    try expectPolygonPoint(.{ .x = 1.0 / 3.0, .y = 7.0 / 3.0 }, anchored_steps[0].rings[0][1]);
+    try expectPolygonPoint(.{ .x = 1.0 / 3.0, .y = 1.0 / 3.0 }, anchored_steps[0].rings[0][2]);
+
+    const rotated = try transformPolarPolygonForTest(a, inp, "(pt) -> (r [90 a {(0,0)}]) pt", .fixed, .last);
+    const rotated_steps = rotated.polygonSteps.?;
+    try expectPolygonPoint(.{ .x = 0, .y = 2 }, rotated_steps[0].rings[0][0]);
+    try expectPolygonPoint(.{ .x = -2, .y = 0 }, rotated_steps[0].rings[0][1]);
+    try expectPolygonPoint(.{ .x = 0, .y = 0 }, rotated_steps[0].rings[0][2]);
+
+    const mirrored = try transformPolarPolygonForTest(a, inp, "(pt) -> (m (y=x)) pt", .fixed, .last);
+    const mirrored_steps = mirrored.polygonSteps.?;
+    try expectPolygonPoint(.{ .x = 0, .y = 2 }, mirrored_steps[0].rings[0][0]);
+    try expectPolygonPoint(.{ .x = 2, .y = 0 }, mirrored_steps[0].rings[0][1]);
+    try expectPolygonPoint(.{ .x = 0, .y = 0 }, mirrored_steps[0].rings[0][2]);
+
+    const projected = try transformPolarPolygonForTest(a, inp, "(pt) -> (p (y=0)) pt", .fixed, .last);
+    const projected_steps = projected.polygonSteps.?;
+    try expectPolygonPoint(.{ .x = 2, .y = 0 }, projected_steps[0].rings[0][0]);
+    try expectPolygonPoint(.{ .x = 0, .y = 0 }, projected_steps[0].rings[0][1]);
+    try expectPolygonPoint(.{ .x = 0, .y = 0 }, projected_steps[0].rings[0][2]);
+
+    const centered = try transformPolarPolygonForTest(a, inp, "(pt) -> (c) pt", .fixed, .last);
+    const centered_steps = centered.polygonSteps.?;
+    try testing.expectEqual(@as(usize, 1), centered_steps[0].rings[0].len);
+    try expectPolygonPoint(.{ .x = 2.0 / 3.0, .y = 2.0 / 3.0 }, centered_steps[0].rings[0][0]);
+    // Every polar transform uses Cartesian geometry.
 }
 
 test "connectionParser with text items" {
@@ -5933,6 +6003,48 @@ pub fn toExplicitPoint(allocator: std.mem.Allocator, inp: inputs.Inputs, outputs
         return .{ .transformationPairs = result_pairs };
     }
     return resolved;
+}
+
+fn polarPolygonPointToCartesian(p: inputs.Point) inputs.Point {
+    const angle = @as(f64, p.y) * std.math.pi / 180.0;
+    return .{
+        .x = @floatCast(@as(f64, p.x) * @cos(angle)),
+        .y = @floatCast(@as(f64, p.x) * @sin(angle)),
+    };
+}
+
+/// Converts only the selected polygon row to Cartesian coordinates. Other rows
+/// are borrowed unchanged because their styles may use different coordinates.
+fn cartesianPolygonInput(allocator: std.mem.Allocator, inp: inputs.Inputs, idx: usize) ToExplicitPointError!inputs.Inputs {
+    const rows = try allocator.dupe(inputs.InputElementRow, inp.input);
+    if (idx >= rows.len) return .{ .input = rows };
+
+    const elements = try allocator.dupe(inputs.InputElement, rows[idx].row);
+    for (elements) |*elem| {
+        switch (elem.*) {
+            .polygon => |rings| {
+                const cartesian_rings = try allocator.alloc([]const inputs.Point, rings.len);
+                for (rings, 0..) |ring, ring_idx| {
+                    const cartesian_ring = try allocator.alloc(inputs.Point, ring.len);
+                    for (ring, 0..) |p, point_idx| cartesian_ring[point_idx] = polarPolygonPointToCartesian(p);
+                    cartesian_rings[ring_idx] = cartesian_ring;
+                }
+                elem.* = .{ .polygon = cartesian_rings };
+            },
+            else => {},
+        }
+    }
+    rows[idx].row = elements;
+    return .{ .input = rows };
+}
+
+/// Runs polygon output transformations in Cartesian space. Polar input is
+/// canonicalized first, so anchors, centroids, shifts, rotations, mirrors, and
+/// projections all operate on the shape that will be rendered.
+pub fn toExplicitPointForPoly2d(allocator: std.mem.Allocator, inp: inputs.Inputs, outputs_in: OutputsValidated, orientation: CoordinateOrientation, plot_steps: PlotSteps, output_idx: usize, coordinate_type: CoordinateType) ToExplicitPointError!OutputsValidated {
+    if (coordinate_type == .xy) return toExplicitPoint(allocator, inp, outputs_in, orientation, plot_steps, output_idx, coordinate_type);
+    const cartesian_input = try cartesianPolygonInput(allocator, inp, output_idx);
+    return toExplicitPoint(allocator, cartesian_input, outputs_in, orientation, plot_steps, output_idx, .xy);
 }
 
 test "resolveNonPointReferences" {

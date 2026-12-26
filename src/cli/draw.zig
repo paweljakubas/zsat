@@ -1271,7 +1271,10 @@ fn parse(ctx: zli.CommandContext, alloc: std.mem.Allocator, environ: std.process
         const plot_step = sv.plotSteps orelse .last;
         const coord_type = sv.coordinateSystem orelse .xy;
 
-        const transformed = try Outputs.toExplicitPoint(alloc, inputs, outputsValidated, coord_orientation, plot_step, idx, coord_type);
+        const transformed = if (sv.styleType == .poly2d)
+            try Outputs.toExplicitPointForPoly2d(alloc, inputs, outputsValidated, coord_orientation, plot_step, idx, coord_type)
+        else
+            try Outputs.toExplicitPoint(alloc, inputs, outputsValidated, coord_orientation, plot_step, idx, coord_type);
         result_pairs[idx] = transformed.transformationPairs[idx];
     }
 

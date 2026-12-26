@@ -1823,6 +1823,7 @@ test "zsat draw poly2d style --help" {
     try testing.expect(std.mem.containsAtLeast(u8, result.stdout, 1, "circle"));
     try testing.expect(std.mem.containsAtLeast(u8, result.stdout, 1, "square"));
     try testing.expect(std.mem.containsAtLeast(u8, result.stdout, 1, "angle in degrees"));
+    try testing.expect(std.mem.containsAtLeast(u8, result.stdout, 1, "before output transforms"));
     try testing.expect(std.mem.containsAtLeast(u8, result.stdout, 1, "ORIENTATION"));
     try testing.expect(std.mem.containsAtLeast(u8, result.stdout, 1, "STEPS"));
     try testing.expect(std.mem.containsAtLeast(u8, result.stdout, 1, "fixed | origin | coord"));
@@ -2036,6 +2037,43 @@ test "zsat draw poly2d scale and orthogonal diagnostics name polygons" {
         try testing.expect(std.mem.containsAtLeast(u8, result.stderr, 1, "pt2d/poly2d"));
     }
     // Rejected operations identify both point-like types.
+}
+
+test "zsat draw poly2d polar transforms match Cartesian geometry" {
+    const filenames = [_][]const u8{ "poly_polar_transform.png", "poly_xy_transform.png" };
+    defer for (filenames) |f| std.Io.Dir.cwd().deleteFile(std.testing.io, f) catch {};
+    const operations = [_][]const u8{
+        "(pt) -> pt",
+        "(pt) -> (sh [[1,0]]) pt",
+        "(pt) -> (a {(1,1)}) pt",
+        "(pt) -> (r [90 a {(0,0)}]) pt",
+        "(pt) -> (m (y=x)) pt",
+        "(pt) -> (p (y=0)) pt",
+        "(pt) -> (c) pt",
+    };
+
+    for (operations) |operation| {
+        var polar = try cmdtest.run(std.testing.io, .{
+            .argv = &[_][]const u8{ zsat_path, "draw", "--out", filenames[0], "-s", "e0:{poly2d polar line:[lO:2], fill:[c:red, o:50], point:[sh:square, s:6, c:blue]}", "-o", operation },
+            .stdin = "[[{(2,0)},{(2,90)},{(0,0)}]]",
+        });
+        defer polar.deinit();
+        var cartesian = try cmdtest.run(std.testing.io, .{
+            .argv = &[_][]const u8{ zsat_path, "draw", "--out", filenames[1], "-s", "e0:{poly2d xy line:[lO:2], fill:[c:red, o:50], point:[sh:square, s:6, c:blue]}", "-o", operation },
+            .stdin = "[[{(2,0)},{(0,2)},{(0,0)}]]",
+        });
+        defer cartesian.deinit();
+
+        try testing.expectEqual(@as(u8, 0), polar.code);
+        try testing.expectEqual(@as(u8, 0), cartesian.code);
+        const polar_png = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, filenames[0], testing.allocator, .limited(1 << 20));
+        defer testing.allocator.free(polar_png);
+        const cartesian_png = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, filenames[1], testing.allocator, .limited(1 << 20));
+        defer testing.allocator.free(cartesian_png);
+
+        try testing.expectEqualSlices(u8, cartesian_png, polar_png);
+    }
+    // All polar transforms render like their Cartesian equivalents.
 }
 
 test "zsat draw poly2d polar" {

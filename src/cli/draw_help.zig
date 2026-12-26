@@ -335,7 +335,8 @@ pub const poly2d_help =
     \\
     \\Coordinate systems:
     \\  xy     -- values are (x, y) in Cartesian space
-    \\  polar  -- values are (r, phi) where phi is an angle in degrees
+    \\  polar  -- values are (r, phi) where phi is an angle in degrees;
+    \\            vertices are converted to Cartesian before output transforms
     \\
     \\Every polygon in a row shares the same style. A style has three independent
     \\aspects: `line` (outline), `fill` (interior) and `point` (vertex markers).
@@ -378,7 +379,8 @@ pub const poly2d_style_help =
     \\
     \\COORDINATE SYSTEM (default: xy):
     \\  xy     -- values are (x, y) Cartesian coordinates
-    \\  polar  -- values are (r, phi) where phi is an angle in degrees
+    \\  polar  -- values are (r, phi) where phi is an angle in degrees;
+    \\            vertices are converted to Cartesian before output transforms
     \\
     \\ORIENTATION (default: fixed):
     \\  fixed | origin | coord
