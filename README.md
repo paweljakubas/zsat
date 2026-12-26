@@ -43,7 +43,7 @@ When `--out` is specified, irrespective of the terminal, output goes to file.
 ```bash
 $ zsat --help
 Zig-powered science animation and plot command line tool
-v0.2.0
+v0.3.0
 
 Usage: zsat [options]
 
