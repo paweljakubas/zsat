@@ -131,13 +131,13 @@ Tip: Use `echo -e` instead of `echo` to ensure newlines are properly interpreted
 | --- | --- |
 | 0.2.0 | ✅ Done vector, line, persistance, text, axis, border, background, one-arg parameter combinators (hook, train), compose, power |
 | 0.3.0 | ✅ Done polygons |
-| 0.4.0 | curves |
-| 0.5.0 | multi-styles for `all` |
+| 0.4.0 | matrix2d grid |
+| 0.5.0 | matrix2d contour |
 | 0.6.0 | animations |
-| 0.7.0 | view functionality |
-| 0.8.0 | matrix2d grid |
-| 0.9.0 | multipane functionality |
-| 0.10.0 | matrix2d contour |
+| 0.7.0 | curves |
+| 0.8.0 | multi-styles for `all` |
+| 0.9.0 | view functionality |
+| 0.10.0 | multipane functionality |
 | next | dyadic ops, recall functionality, encapsulations, legends, arrows, J+zsat video demos |
 
 ## Contributions
