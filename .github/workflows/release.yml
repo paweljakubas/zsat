@@ -37,11 +37,11 @@ jobs:
           - os: ubuntu-latest
             target: x86_64-linux
             name: linux-x86_64
-          - os: macos-latest
+          # Zig cross-compiles both macOS targets on Linux, avoiding macOS runner availability issues.
+          - os: ubuntu-latest
             target: aarch64-macos
             name: macos-aarch64
-          # macOS runners are arm64; Zig cross-compiles the Intel slice.
-          - os: macos-latest
+          - os: ubuntu-latest
             target: x86_64-macos
             name: macos-x86_64
     steps:

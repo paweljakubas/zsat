@@ -129,8 +129,8 @@ Tip: Use `echo -e` instead of `echo` to ensure newlines are properly interpreted
 
 | Version | Planned Features |
 | --- | --- |
-| 0.2.0 | ✅ Done vector, line, persistance, text, axis, border, background, one-arg parameter combinators (hook, train), compose, power |
-| 0.3.0 | ✅ Done polygons |
+| 0.2.0 | ✅ vector, line, persistance, text, axis, border, background, one-arg parameter combinators (hook, train), compose, power |
+| 0.3.0 | ✅ polygons |
 | 0.4.0 | matrix2d grid |
 | 0.5.0 | matrix2d contour |
 | 0.6.0 | animations |
