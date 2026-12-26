@@ -289,6 +289,12 @@ test "polygonGroupParser" {
     try testing.expectEqualDeep(&exp3, r3.value.ok);
 }
 
+pub const Matrix2d = struct {
+    dim_row: u16,
+    dim_col: u16,
+    values: []const f32,
+};
+
 pub const InputElement = union(enum) {
     point: Point,
     vector: Vector,
@@ -422,6 +428,65 @@ fn toInputs(alloc: std.mem.Allocator, res: inputsParserRawP.T) mecha.ConvertErro
 }
 
 pub const inputsParser = inputsParserRaw.convert(toInputs);
+
+const matrixDimensionParser = mecha.combine(.{
+    common.skipAnyWhitespace,
+    common.integer.asStr().convert(mecha.toInt(u16, 10)),
+});
+
+const matrixSeparatorParser = mecha.combine(.{
+    common.skipAnyWhitespace,
+    mecha.ascii.char('$').discard(),
+    common.skipAnyWhitespace,
+});
+
+const matrix2dRawParser = mecha.combine(.{
+    matrixDimensionParser,
+    matrixDimensionParser,
+    matrixSeparatorParser,
+    floatParser.many(.{ .collect = true, .min = 1, .separator = common.skipAnyWhitespace }),
+    common.skipAnyWhitespace,
+});
+
+const matrix2dRawParserP = @TypeOf(matrix2dRawParser);
+fn toMatrix2d(_: std.mem.Allocator, res: matrix2dRawParserP.T) mecha.ConvertError!Matrix2d {
+    const dim_row = res[0];
+    const dim_col = res[1];
+    const values = res[2];
+    if (dim_row == 0 or dim_col == 0) return error.ConversionFailed;
+    if (values.len != @as(usize, dim_row) * @as(usize, dim_col)) return error.ConversionFailed;
+    return Matrix2d{ .dim_row = dim_row, .dim_col = dim_col, .values = values };
+}
+
+pub const matrix2dParser = matrix2dRawParser.convert(toMatrix2d);
+
+test "matrix2dParser" {
+    var arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+
+    const r1 = try matrix2dParser.parse(a, "2 3 $ 1 2 3 4 5 6");
+    try testing.expectEqual(@as(u16, 2), r1.value.ok.dim_row);
+    try testing.expectEqual(@as(u16, 3), r1.value.ok.dim_col);
+    const expected1 = [_]f32{ 1, 2, 3, 4, 5, 6 };
+    try testing.expectEqualSlices(f32, &expected1, r1.value.ok.values);
+
+    const r2 = try matrix2dParser.parse(a, "  2\t2\n$\n -1 2.5\n 3 -4  ");
+    try testing.expectEqual(@as(u16, 2), r2.value.ok.dim_row);
+    try testing.expectEqual(@as(u16, 2), r2.value.ok.dim_col);
+    const expected2 = [_]f32{ -1, 2.5, 3, -4 };
+    try testing.expectEqualSlices(f32, &expected2, r2.value.ok.values);
+
+    const bad_count = try matrix2dParser.parse(a, "2 2 $ 1 2 3");
+    try testing.expect(bad_count.value == .err);
+
+    const zero_dim = try matrix2dParser.parse(a, "0 2 $ 1 2");
+    try testing.expect(zero_dim.value == .err);
+
+    const missing_separator = try matrix2dParser.parse(a, "2 2 1 2 3 4");
+    try testing.expect(missing_separator.value == .err);
+    // Matrix grammar validates dimensions and exact element count.
+}
 
 test "inputsParser" {
     var arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
