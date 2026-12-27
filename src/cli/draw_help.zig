@@ -787,7 +787,8 @@ pub const m2d_help =
     \\  Entries fill the matrix row by row, from top to bottom.
     \\
     \\The surface of m x n pixels is divided into dimRow by dimCol rectangles,
-    \\each m/dimRow by n/dimCol pixels, with an optional border line (off by default).
+    \\each m/dimRow by n/dimCol pixels, with an optional border line (off by default)
+    \\and optional cell value text (off by default).
     \\
     \\SHADES:
     \\  The minimum and maximum values split the range into `fillNum` equal
@@ -803,15 +804,19 @@ pub const m2d_help =
 
 /// Help text for `zsat draw m2d style --help`
 pub const m2d_style_help =
-    \\Matrix2d style: `eN:{m2d [line:[l:L, c:COLOR, o:OPACITY, e:CAP, j:JOIN, d:DASH], fill:[c:COLOR, n:SHADE-COUNT]]}`
+    \\Matrix2d style: `eN:{m2d [line:[l:L, c:COLOR, o:OPACITY, e:CAP, j:JOIN, d:DASH], fill:[c:COLOR, n:SHADE-COUNT], txt:[c:COLOR, s:SIZE, o:OPACITY, f:FONT]]}`
     \\
     \\  fill:[c:COLOR, n:N] -- fill color (default black) and number of
     \\                         buckets (default 2, minimum 2)
     \\  line:[...]          -- border line around every cell, with the same
     \\                         attributes as poly2d `line` (`lO:1` for 1 pixel)
     \\  line:none           -- no cell border (default)
+    \\  txt:[...]           -- print each cell's value in the cell center,
+    \\                         with the same attributes as `txt` (defaults:
+    \\                         color black, size 16, opacity 100, font default)
+    \\  txt:none            -- no cell value text (default)
     \\
-    \\Defaults: fill color black, 2 shades, no cell border.
+    \\Defaults: fill color black, 2 shades, no cell border, txt:none.
 ;
 
 /// Help text for `zsat draw objects --help`

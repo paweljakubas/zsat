@@ -604,6 +604,24 @@ fn isM2dStyle(style_defs: anytype, mappings: anytype, row_idx: usize) bool {
     return style_defs[idx].styleValue.styleType == .m2d;
 }
 
+fn m2dTxtOfRow(styles: anytype, mappings: anytype, row_idx: usize) ?struct {
+    color: @TypeOf(styles[0].styleValue.attributes.?.txtColor.?),
+    size: u16,
+    opacity: u8,
+    font: ?[]const u8,
+} {
+    const idx = styleIndexForRow(mappings, row_idx);
+    if (idx >= styles.len) return null;
+    const attrs = styles[idx].styleValue.attributes orelse return null;
+    if (attrs.txtEnabled != true) return null;
+    return .{
+        .color = attrs.txtColor orelse .black,
+        .size = attrs.txtSize orelse 16,
+        .opacity = attrs.txtOpacity orelse 100,
+        .font = attrs.txtFont,
+    };
+}
+
 fn matrixDimsOfRow(input_data: anytype, row_idx: usize) ?struct { dim_row: u16, dim_col: u16 } {
     if (row_idx >= input_data.input.len) return null;
     for (input_data.input[row_idx].row) |elem| switch (elem) {
@@ -613,7 +631,7 @@ fn matrixDimsOfRow(input_data: anytype, row_idx: usize) ?struct { dim_row: u16, 
     return null;
 }
 
-fn drawMatrix2d(context: *z2d.Context, styles: anytype, mappings: anytype, row_idx: usize, input_data: anytype, origin_x: f64, origin_y: f64, x_scale: f64, y_scale: f64, min_y: f64, max_y: f64, stroke: LineStyle) !void {
+fn drawMatrix2d(context: *z2d.Context, io: std.Io, metrics: *text_metrics.Cache, styles: anytype, mappings: anytype, row_idx: usize, input_data: anytype, origin_x: f64, origin_y: f64, x_scale: f64, y_scale: f64, min_y: f64, max_y: f64, pixel_scale: f64, stroke: LineStyle, active_font: []const u8) !void {
     if (row_idx >= input_data.input.len) return;
     const style_idx = styleIndexForRow(mappings, row_idx);
     if (style_idx >= styles.len) return;
@@ -658,24 +676,57 @@ fn drawMatrix2d(context: *z2d.Context, styles: anytype, mappings: anytype, row_i
         }
     }
 
-    if (stroke.width <= 0) return;
-    context.setSourceToPixel(.{ .rgba = .{ .r = stroke.r, .g = stroke.g, .b = stroke.b, .a = stroke.a } });
-    context.setLineWidth(stroke.width);
-    context.setLineCapMode(stroke.cap_mode);
-    context.setLineJoinMode(stroke.join_mode);
+    if (stroke.width > 0) {
+        context.setSourceToPixel(.{ .rgba = .{ .r = stroke.r, .g = stroke.g, .b = stroke.b, .a = stroke.a } });
+        context.setLineWidth(stroke.width);
+        context.setLineCapMode(stroke.cap_mode);
+        context.setLineJoinMode(stroke.join_mode);
+        for (0..m.dim_row) |r| {
+            const py0 = @max(min_y, @round(origin_y - (row_count - @as(f64, @floatFromInt(r))) * y_scale));
+            const py1 = @min(max_y, @round(origin_y - (row_count - @as(f64, @floatFromInt(r)) - 1) * y_scale));
+            for (0..m.dim_col) |c| {
+                const px0 = @round(origin_x + @as(f64, @floatFromInt(c)) * x_scale);
+                const px1 = @round(origin_x + (@as(f64, @floatFromInt(c)) + 1) * x_scale);
+                context.resetPath();
+                try context.moveTo(px0, py0);
+                try context.lineTo(px1, py0);
+                try context.lineTo(px1, py1);
+                try context.lineTo(px0, py1);
+                try context.closePath();
+                try context.stroke();
+            }
+        }
+    }
+
+    const txt = m2dTxtOfRow(styles, mappings, row_idx) orelse return;
+    const font_size = @as(f64, @floatFromInt(txt.size)) * pixel_scale;
+    const txt_rgb = colorNameToRGB(txt.color);
+    const alpha: u16 = @intCast(@as(u16, txt.opacity) * 255 / 100);
+    context.setSourceToPixel(.{ .rgba = .{
+        .r = @intCast(@as(u16, txt_rgb.r) * alpha / 255),
+        .g = @intCast(@as(u16, txt_rgb.g) * alpha / 255),
+        .b = @intCast(@as(u16, txt_rgb.b) * alpha / 255),
+        .a = @intCast(alpha),
+    } });
+    context.setFontSize(font_size);
     for (0..m.dim_row) |r| {
         const py0 = @max(min_y, @round(origin_y - (row_count - @as(f64, @floatFromInt(r))) * y_scale));
         const py1 = @min(max_y, @round(origin_y - (row_count - @as(f64, @floatFromInt(r)) - 1) * y_scale));
+        const cy = (py0 + py1) * 0.5;
         for (0..m.dim_col) |c| {
             const px0 = @round(origin_x + @as(f64, @floatFromInt(c)) * x_scale);
             const px1 = @round(origin_x + (@as(f64, @floatFromInt(c)) + 1) * x_scale);
-            context.resetPath();
-            try context.moveTo(px0, py0);
-            try context.lineTo(px1, py0);
-            try context.lineTo(px1, py1);
-            try context.lineTo(px0, py1);
-            try context.closePath();
-            try context.stroke();
+            const cx = (px0 + px1) * 0.5;
+            const val_str = try std.fmt.allocPrint(std.heap.page_allocator, "{d}", .{m.values[r * @as(usize, m.dim_col) + c]});
+            defer std.heap.page_allocator.free(val_str);
+            const est_ink = text_metrics.InkBox{
+                .x0 = 0.0,
+                .x1 = font_size * 0.6 * @as(f64, @floatFromInt(val_str.len)),
+                .y0 = 0.0,
+                .y1 = font_size * 0.4,
+            };
+            const ink = metrics.get(io, active_font, font_size, val_str, est_ink);
+            context.showText(val_str, cx - ink.midX(), cy - ink.midY()) catch {};
         }
     }
 }
@@ -1851,6 +1902,30 @@ pub fn plot_via_z2d(io: std.Io, parsed_data: anytype, output_path: ?[]const u8) 
         const min_y = m_top;
         const max_y = @as(f64, @floatFromInt(height)) - m_bottom;
 
+        var active_font: []const u8 = text_metrics.default_font_path;
+        var need_font = false;
+        if (@hasField(@TypeOf(parsed_data), "textOverlays") and parsed_data.textOverlays.len > 0) {
+            need_font = true;
+            if (!std.mem.eql(u8, parsed_data.textOverlays[0].font, "default")) active_font = parsed_data.textOverlays[0].font;
+        }
+        for (parsed_data.inputs.input, 0..) |_, row_idx| {
+            if (isM2dStyle(parsed_data.styles, parsed_data.datum.mappings, row_idx)) {
+                if (m2dTxtOfRow(parsed_data.styles, parsed_data.datum.mappings, row_idx)) |txt| {
+                    need_font = true;
+                    if (txt.font) |f| {
+                        if (!std.mem.eql(u8, f, "default")) active_font = f;
+                    }
+                    break;
+                }
+            }
+        }
+        var font_loaded = false;
+        defer if (font_loaded) context.deinitFont();
+        if (need_font) {
+            text_metrics.setContextFont(&context, active_font);
+            font_loaded = true;
+        }
+
         for (parsed_data.inputs.input, 0..) |_, row_idx| {
             const style = try resolveStyle(&context, parsed_data.styles, parsed_data.datum.mappings, row_idx, height, pixel_scale);
             context.setSourceToPixel(.{ .rgba = .{ .r = style.r, .g = style.g, .b = style.b, .a = style.a } });
@@ -1859,7 +1934,7 @@ pub fn plot_via_z2d(io: std.Io, parsed_data: anytype, output_path: ?[]const u8) 
             context.setLineJoinMode(style.join_mode);
 
             if (isM2dStyle(parsed_data.styles, parsed_data.datum.mappings, row_idx)) {
-                try drawMatrix2d(&context, parsed_data.styles, parsed_data.datum.mappings, row_idx, input_data, origin_x, origin_y, x_scale, y_scale, min_y, max_y, style);
+                try drawMatrix2d(&context, io, &metrics, parsed_data.styles, parsed_data.datum.mappings, row_idx, input_data, origin_x, origin_y, x_scale, y_scale, min_y, max_y, pixel_scale, style, active_font);
                 continue;
             }
             if (row_idx < coord_types.len) {
@@ -1942,12 +2017,6 @@ pub fn plot_via_z2d(io: std.Io, parsed_data: anytype, output_path: ?[]const u8) 
 
         // Draw text overlays
         if (@hasField(@TypeOf(parsed_data), "textOverlays") and parsed_data.textOverlays.len > 0) {
-            const font_path = if (std.mem.eql(u8, parsed_data.textOverlays[0].font, "default"))
-                text_metrics.default_font_path
-            else
-                parsed_data.textOverlays[0].font;
-            text_metrics.setContextFont(&context, font_path);
-            defer context.deinitFont();
             for (parsed_data.textOverlays) |txt| {
                 const plot_x = origin_x + @as(f64, txt.x) * x_scale;
                 const plot_y = origin_y - @as(f64, txt.y) * y_scale;

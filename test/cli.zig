@@ -12,6 +12,21 @@ fn pngPixel(png: []const u8, x: u32, y: u32) !zigimg.color.Rgba32 {
     return img.pixels.rgba32[y * img.width + x];
 }
 
+fn pngRegionHasBlueInk(png: []const u8, x0: u32, y0: u32, x1: u32, y1: u32) !bool {
+    var img = try zigimg.Image.fromMemory(testing.allocator, png);
+    defer img.deinit(testing.allocator);
+    if (img.pixelFormat() != .rgba32) try img.convert(testing.allocator, .rgba32);
+    var y = y0;
+    while (y < y1) : (y += 1) {
+        var x = x0;
+        while (x < x1) : (x += 1) {
+            const px = img.pixels.rgba32[y * img.width + x];
+            if (px.b > 180 and px.r < 80 and px.g < 80) return true;
+        }
+    }
+    return false;
+}
+
 fn cleanupOutputFiles() void {
     var n: u32 = 0;
     while (true) : (n += 1) {
@@ -1890,7 +1905,9 @@ test "zsat draw m2d style --help" {
     try testing.expect(std.mem.containsAtLeast(u8, result.stdout, 1, "minimum 2"));
     try testing.expect(std.mem.containsAtLeast(u8, result.stdout, 1, "line:[...]"));
     try testing.expect(std.mem.containsAtLeast(u8, result.stdout, 1, "line:none"));
-    // Matrix style help documents fill, cell border line, and defaults.
+    try testing.expect(std.mem.containsAtLeast(u8, result.stdout, 1, "txt:[c:COLOR, s:SIZE"));
+    try testing.expect(std.mem.containsAtLeast(u8, result.stdout, 1, "txt:none"));
+    // Matrix style help documents fill, cell border line, value text, and defaults.
 }
 
 test "zsat draw objects --help lists m2d" {
@@ -1912,7 +1929,7 @@ test "zsat draw m2d implicit datum and debug" {
 
     try testing.expectEqual(@as(u8, 0), result.code);
     try testing.expect(std.mem.containsAtLeast(u8, result.stdout, 1, "2 2 $ 0 1 2 3"));
-    try testing.expect(std.mem.containsAtLeast(u8, result.stdout, 1, "e0:{m2d xy fixed last [line:[l:0, c: black, o: 100, e:none, j: none, d:none], fill:[c: black, n: 2]]}"));
+    try testing.expect(std.mem.containsAtLeast(u8, result.stdout, 1, "e0:{m2d xy fixed last [line:[l:0, c: black, o: 100, e:none, j: none, d:none], fill:[c: black, n: 2], txt:none]}"));
 }
 
 test "zsat draw m2d explicit style bypasses outputs" {
@@ -1925,7 +1942,7 @@ test "zsat draw m2d explicit style bypasses outputs" {
     defer result.deinit();
 
     try testing.expectEqual(@as(u8, 0), result.code);
-    try testing.expect(std.mem.containsAtLeast(u8, result.stdout, 1, "e0:{m2d xy fixed last [line:[l:0, c: black, o: 100, e:none, j: none, d:none], fill:[c: red, n: 3]]}"));
+    try testing.expect(std.mem.containsAtLeast(u8, result.stdout, 1, "e0:{m2d xy fixed last [line:[l:0, c: black, o: 100, e:none, j: none, d:none], fill:[c: red, n: 3], txt:none]}"));
     try testing.expect(std.mem.containsAtLeast(u8, result.stdout, 1, "(sh [[1,-1]])"));
 }
 
@@ -2008,6 +2025,37 @@ test "zsat draw m2d line draws cell borders" {
     try testing.expectEqual(zigimg.color.Rgba32{ .r = 255, .g = 128, .b = 128, .a = 255 }, try pngPixel(png, 450, 150));
     try testing.expectEqual(zigimg.color.Rgba32{ .r = 255, .g = 0, .b = 0, .a = 255 }, try pngPixel(png, 150, 450));
     try testing.expectEqual(zigimg.color.Rgba32{ .r = 255, .g = 0, .b = 0, .a = 255 }, try pngPixel(png, 450, 450));
+}
+
+test "zsat draw m2d txt prints centered cell values" {
+    const filenames = [_][]const u8{ "m2d_txt_none.png", "m2d_txt_values.png" };
+    defer for (filenames) |f| std.Io.Dir.cwd().deleteFile(std.testing.io, f) catch {};
+    const stdin = "2 2 $ 0 5 10 15";
+
+    var baseline = try cmdtest.run(std.testing.io, .{
+        .argv = &[_][]const u8{ zsat_path, "draw", "--out", filenames[0], "-s", "e0:{m2d txt:none}" },
+        .stdin = stdin,
+    });
+    defer baseline.deinit();
+    try testing.expectEqual(@as(u8, 0), baseline.code);
+
+    var with_txt = try cmdtest.run(std.testing.io, .{
+        .argv = &[_][]const u8{ zsat_path, "draw", "--out", filenames[1], "-s", "e0:{m2d txt:[c:blue, s:24]}" },
+        .stdin = stdin,
+    });
+    defer with_txt.deinit();
+    try testing.expectEqual(@as(u8, 0), with_txt.code);
+
+    const baseline_png = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, filenames[0], testing.allocator, .limited(1 << 20));
+    defer testing.allocator.free(baseline_png);
+    const with_txt_png = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, filenames[1], testing.allocator, .limited(1 << 20));
+    defer testing.allocator.free(with_txt_png);
+
+    try testing.expect(!try pngRegionHasBlueInk(baseline_png, 110, 110, 190, 190));
+    try testing.expect(try pngRegionHasBlueInk(with_txt_png, 110, 110, 190, 190));
+    try testing.expect(try pngRegionHasBlueInk(with_txt_png, 410, 110, 490, 190));
+    try testing.expect(try pngRegionHasBlueInk(with_txt_png, 110, 410, 190, 490));
+    try testing.expect(try pngRegionHasBlueInk(with_txt_png, 410, 410, 490, 490));
 }
 
 test "zsat draw m2d output transforms are bypassed" {

@@ -3,6 +3,7 @@ const testing = std.testing;
 
 const mecha = @import("mecha");
 const common = @import("common.zig");
+const text = @import("text.zig");
 
 // style
 pub const StyleType = enum {
@@ -208,6 +209,11 @@ pub const Attributes = struct {
     pointColor: ?LineColorType = null,
     pointOpacity: ?LineOpacityType = null,
     pointEnabled: ?bool = null,
+    txtEnabled: ?bool = null,
+    txtColor: ?common.ColorName = null,
+    txtSize: ?u16 = null,
+    txtOpacity: ?u8 = null,
+    txtFont: ?[]const u8 = null,
 };
 
 pub const PointShape = enum {
@@ -236,7 +242,9 @@ fn attributesEmpty(a: Attributes) bool {
         a.lineCap == null and a.lineJoin == null and a.lineDashing == null and
         a.pointShape == null and a.pointSize == null and
         a.fillColor == null and a.fillOpacity == null and a.fillNum == null and
-        a.pointColor == null and a.pointOpacity == null and a.pointEnabled == null;
+        a.pointColor == null and a.pointOpacity == null and a.pointEnabled == null and
+        a.txtEnabled == null and a.txtColor == null and a.txtSize == null and
+        a.txtOpacity == null and a.txtFont == null;
 }
 
 const AttributesUnion = union(enum) {
@@ -254,6 +262,11 @@ const AttributesUnion = union(enum) {
     pointColor: LineColorType,
     pointOpacity: LineOpacityType,
     pointEnabled: bool,
+    txtEnabled: bool,
+    txtColor: common.ColorName,
+    txtSize: u16,
+    txtOpacity: u8,
+    txtFont: []const u8,
 };
 
 //Parsers
@@ -1101,6 +1114,11 @@ fn manyToAttributes(arena: std.mem.Allocator, fields: []AttributesUnion) mecha.C
         .pointColor => |f| res.pointColor = f,
         .pointOpacity => |f| res.pointOpacity = f,
         .pointEnabled => |f| res.pointEnabled = f,
+        .txtEnabled => |f| res.txtEnabled = f,
+        .txtColor => |f| res.txtColor = f,
+        .txtSize => |f| res.txtSize = f,
+        .txtOpacity => |f| res.txtOpacity = f,
+        .txtFont => |f| res.txtFont = f,
     };
 
     arena.free(fields);
@@ -1354,6 +1372,95 @@ fn toPointBlockUnion(_: std.mem.Allocator, res: pointBlockParserRawP.T) mecha.Co
 }
 const pointBlockUnionParser = pointBlockParserRaw.convert(toPointBlockUnion);
 
+const txtColorParserRaw = mecha.combine(.{
+    mecha.oneOf(.{ mecha.string("color"), mecha.string("c") }).discard(),
+    common.skipWhitespace,
+    mecha.ascii.char(':').discard(),
+    common.skipWhitespace,
+    common.colorNameParserTyped,
+});
+const txtColorUnionParser = txtColorParserRaw.convert(struct {
+    fn conv(_: std.mem.Allocator, res: common.ColorName) mecha.ConvertError!AttributesUnion {
+        return AttributesUnion{ .txtColor = res };
+    }
+}.conv);
+
+const txtSizeParserRaw = mecha.combine(.{
+    mecha.oneOf(.{ mecha.string("size"), mecha.string("s") }).discard(),
+    common.skipWhitespace,
+    mecha.ascii.char(':').discard(),
+    common.skipWhitespace,
+    mecha.int(u16, .{}),
+});
+const txtSizeUnionParser = txtSizeParserRaw.convert(struct {
+    fn conv(_: std.mem.Allocator, res: u16) mecha.ConvertError!AttributesUnion {
+        return AttributesUnion{ .txtSize = res };
+    }
+}.conv);
+
+const txtOpacityParserRaw = mecha.combine(.{
+    mecha.oneOf(.{ mecha.string("opacity"), mecha.string("o") }).discard(),
+    common.skipWhitespace,
+    mecha.ascii.char(':').discard(),
+    common.skipWhitespace,
+    mecha.int(u8, .{}),
+});
+const txtOpacityUnionParser = txtOpacityParserRaw.convert(struct {
+    fn conv(_: std.mem.Allocator, res: u8) mecha.ConvertError!AttributesUnion {
+        return AttributesUnion{ .txtOpacity = res };
+    }
+}.conv);
+
+const txtFontParserRaw = mecha.combine(.{
+    mecha.oneOf(.{ mecha.string("font"), mecha.string("f") }).discard(),
+    common.skipWhitespace,
+    mecha.ascii.char(':').discard(),
+    common.skipWhitespace,
+    text.textValueParser,
+});
+const txtFontUnionParser = txtFontParserRaw.convert(struct {
+    fn conv(_: std.mem.Allocator, res: []const u8) mecha.ConvertError!AttributesUnion {
+        return AttributesUnion{ .txtFont = res };
+    }
+}.conv);
+
+const txtBlockAttrsParser = mecha.many(mecha.oneOf(.{
+    txtColorUnionParser,
+    txtSizeUnionParser,
+    txtOpacityUnionParser,
+    txtFontUnionParser,
+}), .{ .separator = attributeSeparatorParser, .min = 1 }).convert(manyToAttributes);
+
+const txtNoneAttrsParser = mecha.string("none").convert(struct {
+    fn toAttrs(_: std.mem.Allocator, _: []const u8) mecha.ConvertError!Attributes {
+        return Attributes{ .txtEnabled = false };
+    }
+}.toAttrs);
+
+const txtBlockContentParser = mecha.oneOf(.{
+    txtNoneAttrsParser,
+    mecha.combine(.{ skipOpenRecBracket, common.skipWhitespace, txtBlockAttrsParser, skipCloseRecBracket }).convert(struct {
+        fn enableTxt(_: std.mem.Allocator, res: Attributes) mecha.ConvertError!Attributes {
+            var attrs = res;
+            attrs.txtEnabled = true;
+            return attrs;
+        }
+    }.enableTxt),
+});
+
+const txtBlockParserRaw = mecha.combine(.{
+    mecha.string("txt").discard(),
+    common.skipWhitespace,
+    mecha.ascii.char(':').discard(),
+    common.skipWhitespace,
+    txtBlockContentParser,
+});
+const txtBlockParserRawP = @TypeOf(txtBlockParserRaw);
+fn toTxtBlockUnion(_: std.mem.Allocator, res: txtBlockParserRawP.T) mecha.ConvertError!StyleValueUnion {
+    return StyleValueUnion{ .attributes = res };
+}
+const txtBlockUnionParser = txtBlockParserRaw.convert(toTxtBlockUnion);
+
 //Style parser
 const styleValueUnionParser = mecha.oneOf(.{
     styleTypeUnionParser,
@@ -1363,6 +1470,7 @@ const styleValueUnionParser = mecha.oneOf(.{
     lineBlockUnionParser,
     fillBlockUnionParser,
     pointBlockUnionParser,
+    txtBlockUnionParser,
     attributesParserBracketedUnion,
 });
 // Between body fields either a comma or plain whitespace separates them, so
@@ -1388,6 +1496,11 @@ fn mergeAttributes(dst: *Attributes, src: Attributes) void {
     if (src.pointColor) |v| dst.pointColor = v;
     if (src.pointOpacity) |v| dst.pointOpacity = v;
     if (src.pointEnabled) |v| dst.pointEnabled = v;
+    if (src.txtEnabled) |v| dst.txtEnabled = v;
+    if (src.txtColor) |v| dst.txtColor = v;
+    if (src.txtSize) |v| dst.txtSize = v;
+    if (src.txtOpacity) |v| dst.txtOpacity = v;
+    if (src.txtFont) |v| dst.txtFont = v;
 }
 
 fn mergeStyleAttributes(style_value: *StyleValue, attrs: Attributes) void {
@@ -1838,6 +1951,11 @@ pub const m2dDefaultStyleValue = blk: {
     sv.attributes.?.lineWidth = LineWidthType{ .reference = .output, .value = 0 };
     sv.attributes.?.fillColor = FillColorType{ .value = .black };
     sv.attributes.?.fillNum = FillNumType{ .value = 2 };
+    sv.attributes.?.txtEnabled = false;
+    sv.attributes.?.txtColor = .black;
+    sv.attributes.?.txtSize = 16;
+    sv.attributes.?.txtOpacity = 100;
+    sv.attributes.?.txtFont = null;
     break :blk sv;
 };
 
@@ -2147,7 +2265,22 @@ pub fn serializeStyle(allocator: std.mem.Allocator, style: Style) ![]const u8 {
         defer allocator.free(dash_value);
         const fc = attrs.fillColor orelse base.fillColor.?;
         const fn_ = attrs.fillNum orelse base.fillNum.?;
-        try parts.append(allocator, try std.fmt.allocPrint(allocator, " [line:[l:{}, c: {s}, o: {}, e:{s}, j: {s}, d:{s}], fill:[c: {s}, n: {}]]}}", .{
+        const txt_enabled = attrs.txtEnabled orelse base.txtEnabled.?;
+        const txt_color = attrs.txtColor orelse base.txtColor.?;
+        const txt_size = attrs.txtSize orelse base.txtSize.?;
+        const txt_opacity = attrs.txtOpacity orelse base.txtOpacity.?;
+        const txt_font = attrs.txtFont orelse base.txtFont orelse "default";
+        const txt_part = if (txt_enabled)
+            try std.fmt.allocPrint(allocator, ", txt:[c: {s}, s: {}, f: {s}, o: {}]", .{
+                @tagName(txt_color),
+                txt_size,
+                txt_font,
+                txt_opacity,
+            })
+        else
+            try allocator.dupe(u8, ", txt:none");
+        defer allocator.free(txt_part);
+        try parts.append(allocator, try std.fmt.allocPrint(allocator, " [line:[l:{}, c: {s}, o: {}, e:{s}, j: {s}, d:{s}], fill:[c: {s}, n: {}]{s}]}}", .{
             l.value,
             @tagName(lc.value),
             lo.value,
@@ -2156,6 +2289,7 @@ pub fn serializeStyle(allocator: std.mem.Allocator, style: Style) ![]const u8 {
             dash_value,
             @tagName(fc.value),
             fn_.value,
+            txt_part,
         }));
         return try std.mem.join(allocator, "", parts.items);
     }
@@ -2355,6 +2489,21 @@ pub fn serializeStyleMinimal(allocator: std.mem.Allocator, name: []const u8, sty
         if (fill_fields.items.len > 0) {
             try body.append(allocator, try std.fmt.allocPrint(allocator, "fill:[{s}]", .{try std.mem.join(allocator, ", ", fill_fields.items)}));
         }
+        const txt_enabled = attrs.txtEnabled orelse m2d_attrs.txtEnabled.?;
+        if (txt_enabled) {
+            var txt_fields: std.ArrayList([]const u8) = .empty;
+            defer txt_fields.deinit(allocator);
+            const txt_color = attrs.txtColor orelse m2d_attrs.txtColor.?;
+            if (txt_color != m2d_attrs.txtColor.?) try txt_fields.append(allocator, try std.fmt.allocPrint(allocator, "c:{s}", .{@tagName(txt_color)}));
+            const txt_size = attrs.txtSize orelse m2d_attrs.txtSize.?;
+            if (txt_size != m2d_attrs.txtSize.?) try txt_fields.append(allocator, try std.fmt.allocPrint(allocator, "s:{}", .{txt_size}));
+            const txt_font = attrs.txtFont orelse m2d_attrs.txtFont orelse "default";
+            if (!std.mem.eql(u8, txt_font, "default")) try txt_fields.append(allocator, try std.fmt.allocPrint(allocator, "f:{s}", .{txt_font}));
+            const txt_opacity = attrs.txtOpacity orelse m2d_attrs.txtOpacity.?;
+            if (txt_opacity != m2d_attrs.txtOpacity.?) try txt_fields.append(allocator, try std.fmt.allocPrint(allocator, "o:{}", .{txt_opacity}));
+            if (txt_fields.items.len == 0) try txt_fields.append(allocator, try allocator.dupe(u8, "c:black"));
+            try body.append(allocator, try std.fmt.allocPrint(allocator, "txt:[{s}]", .{try std.mem.join(allocator, ", ", txt_fields.items)}));
+        }
     } else if (style_type == .poly2d) {
         // Each aspect gets its own sub-block, and only the parts that differ
         // from the defaults go in: an aspect left alone writes no block at all.
@@ -2503,7 +2652,7 @@ test "m2d style defaults and serialization" {
     try testing.expectEqual(@as(u8, 2), resolved.styleValue.attributes.?.fillNum.?.value);
     try testing.expectEqual(@as(u16, 0), resolved.styleValue.attributes.?.lineWidth.?.value);
     const debug_text = try serializeStyle(a, resolved);
-    try testing.expectEqualStrings("e0:{m2d xy fixed last [line:[l:0, c: black, o: 100, e:none, j: none, d:none], fill:[c: black, n: 2]]}", debug_text);
+    try testing.expectEqualStrings("e0:{m2d xy fixed last [line:[l:0, c: black, o: 100, e:none, j: none, d:none], fill:[c: black, n: 2], txt:none]}", debug_text);
     const saved = try serializeStyleMinimal(a, "e0", resolved);
     try testing.expectEqualStrings("e0:{m2d}", saved);
 
@@ -2513,7 +2662,16 @@ test "m2d style defaults and serialization" {
     try testing.expectEqual(@as(u8, 3), resolved_custom.styleValue.attributes.?.fillNum.?.value);
     const saved_custom = try serializeStyleMinimal(a, "e0", resolved_custom);
     try testing.expectEqualStrings("e0:{m2d fill:[c:red, n:3]}", saved_custom);
-    // Shade count starts at two and defaults to black fill.
+    try testing.expectEqual(@as(?bool, false), resolved_custom.styleValue.attributes.?.txtEnabled);
+
+    const with_txt = try stylesParser.parse(a, "e0:{m2d txt:[c:white, s:12, o:80]}");
+    const resolved_txt = (try resolveStyles(a, with_txt.value.ok))[0];
+    try testing.expectEqual(@as(?bool, true), resolved_txt.styleValue.attributes.?.txtEnabled);
+    try testing.expectEqual(common.ColorName.white, resolved_txt.styleValue.attributes.?.txtColor.?);
+    try testing.expectEqual(@as(u16, 12), resolved_txt.styleValue.attributes.?.txtSize.?);
+    try testing.expectEqual(@as(u8, 80), resolved_txt.styleValue.attributes.?.txtOpacity.?);
+    try testing.expectEqualStrings("e0:{m2d txt:[c:white, s:12, o:80]}", try serializeStyleMinimal(a, "e0", resolved_txt));
+    try testing.expectEqualStrings("e0:{m2d xy fixed last [line:[l:0, c: black, o: 100, e:none, j: none, d:none], fill:[c: black, n: 2], txt:[c: white, s: 12, f: default, o: 80]]}", try serializeStyle(a, resolved_txt));
 }
 
 test "serializeStyleMinimal saves a style that reads back the same" {
@@ -2556,6 +2714,10 @@ test "serializeStyleMinimal saves a style that reads back the same" {
         "e0:{m2d line:none}",
         "e0:{m2d line:[lO: 1, c: red, o: 50]}",
         "e0:{m2d line:[l: 2, e: round, j: bevel, d: [2, 3] 5], fill:[c: blue, n: 3]}",
+        "e0:{m2d txt:none}",
+        "e0:{m2d txt:[c:black]}",
+        "e0:{m2d txt:[c:white, s:12, o:80, f:default]}",
+        "e0:{m2d line:[lO:1, c:grey], fill:[c:steelblue, n:4], txt:[c:blue, s:14]}",
     };
 
     for (cases) |case| {
