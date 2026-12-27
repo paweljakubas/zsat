@@ -1039,6 +1039,16 @@ echo '[[{(0.75,0.25)},{(-0.25,0.75)},{(-0.75,-0.25)},{(0.75,-0.25)},{(0.25,0.75)
 ```
 <img src="fig74.png" width="332" style="border: 2px solid grey;">
 
+## Matrix2d
+
+Matrix 2D object is invoked from `m2d` keyword. Its input gives the row count, the column count, a `$`, and the cell values in row-major order: `dimRow dimCol $ num1 num2 ...`. The whole plot surface is filled with `dimRow` by `dimCol` cells and no border lines.
+
+```bash
+echo '3 4 $ 0 2 5 9 1 4 8 11 3 6 7 10' | zsat draw -s 'e0:{m2d fill:[c:steelblue, n:4]}'
+```
+<img src="fig75.png" width="332" style="border: 2px solid grey;">
+
+The fill color `c` defaults to `black` and the shade count `n` defaults to `2` (minimum `2`). The values are split into `n` equal-width buckets between the minimum and maximum: the lowest bucket is transparent, the highest gets the full fill color, and intermediate buckets get evenly spaced opacity. Output transformations are not applied to matrix rows.
 
 ## Persistent styles
 

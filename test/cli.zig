@@ -1989,6 +1989,24 @@ test "zsat draw m2d output transforms are bypassed" {
     try testing.expectEqual(zigimg.color.Rgba32{ .r = 255, .g = 0, .b = 0, .a = 255 }, try pngPixel(base_png, 450, 450));
 }
 
+test "zsat draw m2d tutorial example matches figure" {
+    const filename = "m2d_tutorial.png";
+    defer std.Io.Dir.cwd().deleteFile(std.testing.io, filename) catch {};
+    var result = try cmdtest.run(std.testing.io, .{
+        .argv = &[_][]const u8{ zsat_path, "draw", "--out", filename, "-s", "e0:{m2d fill:[c:steelblue, n:4]}" },
+        .stdin = "3 4 $ 0 2 5 9 1 4 8 11 3 6 7 10",
+    });
+    defer result.deinit();
+    try testing.expectEqual(@as(u8, 0), result.code);
+
+    const actual_png = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, filename, testing.allocator, .limited(1 << 20));
+    defer testing.allocator.free(actual_png);
+    const expected_png = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "Tutorials/fig75.png", testing.allocator, .limited(1 << 20));
+    defer testing.allocator.free(expected_png);
+
+    try testing.expectEqualSlices(u8, expected_png, actual_png);
+}
+
 test "zsat draw with poly2d style" {
     defer cleanupOutputFiles();
     const argv = &[_][]const u8{ zsat_path, "draw", "--out", "/dev/null", "-s", "e0:{poly2d fill:[c:red, o:50]}", "-o", "(pt) -> pt" };
