@@ -5,7 +5,8 @@ const inputs = @import("plot_types");
 const pt2d = @import("pt2d");
 const polygon2d = @import("polygon2d");
 const text_metrics = @import("text_metrics.zig");
-const colorNameToRGB = @import("colors").colorNameToRGB;
+const colors = @import("colors");
+const colorNameToRGB = colors.colorNameToRGB;
 
 const Vector = inputs.Vector;
 const InputElement = inputs.InputElement;
@@ -265,7 +266,7 @@ fn updateBounds(px: f32, py: f32, minX: *f32, maxX: *f32, minY: *f32, maxY: *f32
 
 test "walkInputRowBounds" {
     const TestVec = struct { x: f32, y: f32 };
-    const TestElem = union(enum) { point: TestVec, vector: TestVec, vectors: []const TestVec, polygon: []const []const TestVec, matrix2d: void };
+    const TestElem = union(enum) { point: TestVec, vector: TestVec, vectors: []const TestVec, polygon: []const []const TestVec, matrix2d: struct { dim_row: u16, dim_col: u16, values: []const f32 } };
     const TestRow = struct { row: []const TestElem };
     const TestInputs = struct { input: []const TestRow };
 
@@ -300,7 +301,7 @@ test "walkInputRowBounds" {
 
 test "walkInputRowBounds polar cumulative" {
     const Vec = struct { x: f32, y: f32 };
-    const TestElem = union(enum) { point: Vec, vector: Vec, vectors: []const Vec, polygon: []const []const Vec, matrix2d: void };
+    const TestElem = union(enum) { point: Vec, vector: Vec, vectors: []const Vec, polygon: []const []const Vec, matrix2d: struct { dim_row: u16, dim_col: u16, values: []const f32 } };
     const TestRow = struct { row: []const TestElem };
     const TestInputs = struct { input: []const TestRow };
 
@@ -421,7 +422,7 @@ test "computeBounds" {
     const TestPair = struct { operation: TestOps };
 
     const TestVec = struct { x: f32, y: f32 };
-    const TestElem = union(enum) { point: TestVec, vector: TestVec, vectors: []const TestVec, polygon: []const []const TestVec, matrix2d: void };
+    const TestElem = union(enum) { point: TestVec, vector: TestVec, vectors: []const TestVec, polygon: []const []const TestVec, matrix2d: struct { dim_row: u16, dim_col: u16, values: []const f32 } };
     const TestRow = struct { row: []const TestElem };
     const TestInputs = struct { input: []const TestRow };
     const TestMapping = struct { from: usize, to: usize };
@@ -511,7 +512,7 @@ test "computeBounds" {
     const TestPointShape = struct { value: enum { circle, square } };
     const TestPointSize = struct { value: u16 };
     const TestAttrs = struct { pointShape: ?TestPointShape, pointSize: ?TestPointSize };
-    const TestStyleValue = struct { styleType: enum { vec2d, pt2d, poly2d }, attributes: ?TestAttrs };
+    const TestStyleValue = struct { styleType: enum { vec2d, pt2d, poly2d, m2d }, attributes: ?TestAttrs };
     const TestStyle = struct { styleValue: TestStyleValue };
     const p_styles = [_]TestStyle{
         .{ .styleValue = .{ .styleType = .pt2d, .attributes = .{ .pointShape = .{ .value = .circle }, .pointSize = .{ .value = 10 } } } },
@@ -597,6 +598,67 @@ test "computeBounds" {
 
 /// Finds the style index for a given input row via datum mappings. Rows without
 /// a matching mapping fall back to style 0, matching `resolveStyle`.
+fn isM2dStyle(style_defs: anytype, mappings: anytype, row_idx: usize) bool {
+    const idx = styleIndexForRow(mappings, row_idx);
+    if (idx >= style_defs.len) return false;
+    return style_defs[idx].styleValue.styleType == .m2d;
+}
+
+fn matrixDimsOfRow(input_data: anytype, row_idx: usize) ?struct { dim_row: u16, dim_col: u16 } {
+    if (row_idx >= input_data.input.len) return null;
+    for (input_data.input[row_idx].row) |elem| switch (elem) {
+        .matrix2d => |m| return .{ .dim_row = m.dim_row, .dim_col = m.dim_col },
+        else => {},
+    };
+    return null;
+}
+
+fn drawMatrix2d(context: *z2d.Context, styles: anytype, mappings: anytype, row_idx: usize, input_data: anytype, origin_x: f64, origin_y: f64, x_scale: f64, y_scale: f64, min_y: f64, max_y: f64) !void {
+    if (row_idx >= input_data.input.len) return;
+    const style_idx = styleIndexForRow(mappings, row_idx);
+    if (style_idx >= styles.len) return;
+    const sv = styles[style_idx].styleValue;
+    if (sv.styleType != .m2d) return;
+
+    const m = blk: {
+        for (input_data.input[row_idx].row) |elem| switch (elem) {
+            .matrix2d => |matrix| break :blk matrix,
+            else => {},
+        };
+        return;
+    };
+    if (m.dim_row == 0 or m.dim_col == 0 or m.values.len != @as(usize, m.dim_row) * @as(usize, m.dim_col)) return;
+    const range = colors.matrixMinMax(m.values) orelse return;
+
+    var rgb: colors.Rgb = .{ .r = 0, .g = 0, .b = 0 };
+    var fill_num: u8 = 2;
+    if (sv.attributes) |attrs| {
+        if (attrs.fillColor) |fc| rgb = colorNameToRGB(fc.value);
+        if (attrs.fillNum) |fn_| fill_num = fn_.value;
+    }
+
+    const row_count: f64 = @floatFromInt(m.dim_row);
+    for (0..m.dim_row) |r| {
+        const py0 = @max(min_y, @round(origin_y - (row_count - @as(f64, @floatFromInt(r))) * y_scale));
+        const py1 = @min(max_y, @round(origin_y - (row_count - @as(f64, @floatFromInt(r)) - 1) * y_scale));
+        for (0..m.dim_col) |c| {
+            const shade = colors.matrixShade(m.values[r * @as(usize, m.dim_col) + c], range.min, range.max, fill_num);
+            if (shade.opacity == 0) continue;
+            const px0 = @round(origin_x + @as(f64, @floatFromInt(c)) * x_scale);
+            const px1 = @round(origin_x + (@as(f64, @floatFromInt(c)) + 1) * x_scale);
+            const rgba = try colors.premultiplyOpacity(rgb, shade.opacity);
+            context.setSourceToPixel(.{ .rgba = .{ .r = rgba[0], .g = rgba[1], .b = rgba[2], .a = rgba[3] } });
+            context.resetPath();
+            try context.moveTo(px0, py0);
+            try context.lineTo(px1, py0);
+            try context.lineTo(px1, py1);
+            try context.lineTo(px0, py1);
+            try context.closePath();
+            try context.fill();
+        }
+    }
+}
+
 fn styleIndexForRow(mappings: anytype, row_idx: usize) usize {
     var style_idx: usize = 0;
     for (mappings) |mapping| {
@@ -633,6 +695,13 @@ fn computeBounds(styles: anytype, outputs: anytype, input_data: anytype, coord_o
 
     for (outputs.transformationPairs, 0..) |pair, row_idx| {
         const ops = pair.operation.ops;
+        if (isM2dStyle(styles, mappings, row_idx)) {
+            if (matrixDimsOfRow(input_data, row_idx)) |dims| {
+                updateBounds(0.0, 0.0, &minX, &maxX, &minY, &maxY, &boundsInitialized);
+                updateBounds(@floatFromInt(dims.dim_col), @floatFromInt(dims.dim_row), &minX, &maxX, &minY, &maxY, &boundsInitialized);
+            }
+            continue;
+        }
         if (pt2d.resolvePointStyle(styles, mappings, row_idx)) |_| {
             if (row_idx < input_data.input.len) {
                 for (input_data.input[row_idx].row) |elem| {
@@ -1768,6 +1837,10 @@ pub fn plot_via_z2d(io: std.Io, parsed_data: anytype, output_path: ?[]const u8) 
             context.setLineCapMode(style.cap_mode);
             context.setLineJoinMode(style.join_mode);
 
+            if (isM2dStyle(parsed_data.styles, parsed_data.datum.mappings, row_idx)) {
+                try drawMatrix2d(&context, parsed_data.styles, parsed_data.datum.mappings, row_idx, input_data, origin_x, origin_y, x_scale, y_scale, min_y, max_y);
+                continue;
+            }
             if (row_idx < coord_types.len) {
                 var row_arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
                 defer row_arena.deinit();

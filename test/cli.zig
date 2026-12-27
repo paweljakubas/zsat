@@ -1,8 +1,16 @@
 const std = @import("std");
 const cmdtest = @import("cmdtest");
+const zigimg = @import("zigimg");
 const testing = std.testing;
 
 const zsat_path = "zsat";
+
+fn pngPixel(png: []const u8, x: u32, y: u32) !zigimg.color.Rgba32 {
+    var img = try zigimg.Image.fromMemory(testing.allocator, png);
+    defer img.deinit(testing.allocator);
+    if (img.pixelFormat() != .rgba32) try img.convert(testing.allocator, .rgba32);
+    return img.pixels.rgba32[y * img.width + x];
+}
 
 fn cleanupOutputFiles() void {
     var n: u32 = 0;
@@ -1926,6 +1934,59 @@ test "zsat draw m2d rejects wrong cell count" {
     defer result.deinit();
 
     try testing.expect(result.code != 0);
+}
+
+test "zsat draw m2d renders full surface shade buckets" {
+    const filename = "m2d_buckets.png";
+    defer std.Io.Dir.cwd().deleteFile(std.testing.io, filename) catch {};
+    var result = try cmdtest.run(std.testing.io, .{
+        .argv = &[_][]const u8{ zsat_path, "draw", "--out", filename, "-s", "e0:{m2d fill:[c:red, n:3]}" },
+        .stdin = "1 3 $ 0 5 10",
+    });
+    defer result.deinit();
+    try testing.expectEqual(@as(u8, 0), result.code);
+
+    const png = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, filename, testing.allocator, .limited(1 << 20));
+    defer testing.allocator.free(png);
+
+    try testing.expectEqual(zigimg.color.Rgba32{ .r = 255, .g = 255, .b = 255, .a = 255 }, try pngPixel(png, 100, 300));
+    try testing.expectEqual(zigimg.color.Rgba32{ .r = 255, .g = 128, .b = 128, .a = 255 }, try pngPixel(png, 300, 300));
+    try testing.expectEqual(zigimg.color.Rgba32{ .r = 255, .g = 0, .b = 0, .a = 255 }, try pngPixel(png, 500, 300));
+    try testing.expectEqual(zigimg.color.Rgba32{ .r = 255, .g = 128, .b = 128, .a = 255 }, try pngPixel(png, 300, 20));
+    try testing.expectEqual(zigimg.color.Rgba32{ .r = 255, .g = 128, .b = 128, .a = 255 }, try pngPixel(png, 300, 579));
+    try testing.expectEqual(zigimg.color.Rgba32{ .r = 255, .g = 0, .b = 0, .a = 255 }, try pngPixel(png, 579, 300));
+}
+
+test "zsat draw m2d output transforms are bypassed" {
+    const filenames = [_][]const u8{ "m2d_bypass_base.png", "m2d_bypass_transformed.png" };
+    defer for (filenames) |f| std.Io.Dir.cwd().deleteFile(std.testing.io, f) catch {};
+    const style = "e0:{m2d fill:[c:red, n:3]}";
+    const stdin = "2 2 $ 0 5 10 15";
+
+    var base = try cmdtest.run(std.testing.io, .{
+        .argv = &[_][]const u8{ zsat_path, "draw", "--out", filenames[0], "-s", style },
+        .stdin = stdin,
+    });
+    defer base.deinit();
+    try testing.expectEqual(@as(u8, 0), base.code);
+
+    var transformed = try cmdtest.run(std.testing.io, .{
+        .argv = &[_][]const u8{ zsat_path, "draw", "--out", filenames[1], "-s", style, "-o", "(pt) -> (sh [[1,-1]]) pt" },
+        .stdin = stdin,
+    });
+    defer transformed.deinit();
+    try testing.expectEqual(@as(u8, 0), transformed.code);
+
+    const base_png = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, filenames[0], testing.allocator, .limited(1 << 20));
+    defer testing.allocator.free(base_png);
+    const transformed_png = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, filenames[1], testing.allocator, .limited(1 << 20));
+    defer testing.allocator.free(transformed_png);
+
+    try testing.expectEqualSlices(u8, base_png, transformed_png);
+    try testing.expectEqual(zigimg.color.Rgba32{ .r = 255, .g = 255, .b = 255, .a = 255 }, try pngPixel(base_png, 150, 150));
+    try testing.expectEqual(zigimg.color.Rgba32{ .r = 255, .g = 128, .b = 128, .a = 255 }, try pngPixel(base_png, 450, 150));
+    try testing.expectEqual(zigimg.color.Rgba32{ .r = 255, .g = 0, .b = 0, .a = 255 }, try pngPixel(base_png, 150, 450));
+    try testing.expectEqual(zigimg.color.Rgba32{ .r = 255, .g = 0, .b = 0, .a = 255 }, try pngPixel(base_png, 450, 450));
 }
 
 test "zsat draw with poly2d style" {

@@ -133,6 +133,10 @@ pub fn build(b: *std.Build) void {
                     .name = "cmdtest",
                     .module = cmdtest_dep.module("cmdtest"),
                 },
+                .{
+                    .name = "zigimg",
+                    .module = zigimg_dep.module("zigimg"),
+                },
             },
         });
         const cli_test_exe = b.addTest(.{
