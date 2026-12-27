@@ -167,6 +167,7 @@ pub fn build(b: *std.Build) void {
             "src/cli/draw/inputs.zig",
             "src/cli/draw/panes.zig",
             "src/cli/draw/styles.zig",
+            "src/cli/plot/colors.zig",
         };
 
         for (test_files) |test_file| {

@@ -1,4 +1,9 @@
 const std = @import("std");
+const testing = std.testing;
+
+pub const Rgb = struct { r: u8, g: u8, b: u8 };
+
+pub const MatrixShade = struct { bucket: u8, opacity: u8 };
 
 /// Maps a CSS color name to its 8-bit RGB triple.
 ///
@@ -12,7 +17,7 @@ const std = @import("std");
 /// const rgb = colorNameToRGB(common.ColorName.coral);
 /// // rgb = .{ .r = 255, .g = 127, .b = 80 }
 /// ```
-pub fn colorNameToRGB(c: anytype) struct { r: u8, g: u8, b: u8 } {
+pub fn colorNameToRGB(c: anytype) Rgb {
     return switch (c) {
         .aliceblue => .{ .r = 240, .g = 248, .b = 255 },
         .antiquewhite => .{ .r = 250, .g = 235, .b = 215 },
@@ -163,4 +168,98 @@ pub fn colorNameToRGB(c: anytype) struct { r: u8, g: u8, b: u8 } {
         .yellow => .{ .r = 255, .g = 255, .b = 0 },
         .yellowgreen => .{ .r = 154, .g = 205, .b = 50 },
     };
+}
+
+pub fn matrixMinMax(values: []const f32) ?struct { min: f32, max: f32 } {
+    if (values.len == 0) return null;
+    var min = values[0];
+    var max = values[0];
+    for (values[1..]) |v| {
+        if (v < min) min = v;
+        if (v > max) max = v;
+    }
+    return .{ .min = min, .max = max };
+}
+
+pub fn matrixBucket(value: f32, min: f32, max: f32, fill_num: u8) u8 {
+    if (fill_num < 2) return 0;
+    if (min == max) return fill_num - 1;
+    if (!std.math.isFinite(value) or value <= min) return 0;
+    if (value >= max) return fill_num - 1;
+    const frac = (@as(f64, value) - @as(f64, min)) / (@as(f64, max) - @as(f64, min));
+    const idx: u64 = @intFromFloat(@floor(frac * @as(f64, fill_num)));
+    return @intCast(@min(idx, @as(u64, fill_num - 1)));
+}
+
+pub fn matrixShade(value: f32, min: f32, max: f32, fill_num: u8) MatrixShade {
+    const bucket = matrixBucket(value, min, max, fill_num);
+    const opacity: u8 = if (bucket == 0) 0 else @intCast(@as(u16, bucket) * 100 / (fill_num - 1));
+    return .{ .bucket = bucket, .opacity = opacity };
+}
+
+pub fn premultiplyOpacity(rgb: Rgb, opacity: u8) ![4]u8 {
+    if (opacity > 100) return error.InvalidOpacity;
+    const alpha: u16 = @as(u16, opacity) * 255 / 100;
+    const a: u8 = @intCast(alpha);
+    const r: u8 = @intCast(@as(u16, rgb.r) * alpha / 255);
+    const g: u8 = @intCast(@as(u16, rgb.g) * alpha / 255);
+    const b: u8 = @intCast(@as(u16, rgb.b) * alpha / 255);
+    return .{ r, g, b, a };
+}
+
+test "matrixMinMax" {
+    const range = matrixMinMax(&[_]f32{ 3, -2, 5, 0 }).?;
+    try testing.expectEqual(@as(f32, -2), range.min);
+    try testing.expectEqual(@as(f32, 5), range.max);
+
+    const single = matrixMinMax(&[_]f32{7}).?;
+    try testing.expectEqual(@as(f32, 7), single.min);
+    try testing.expectEqual(@as(f32, 7), single.max);
+
+    try testing.expect(matrixMinMax(&.{}) == null);
+}
+
+test "matrixBucket equal width" {
+    try testing.expectEqual(@as(u8, 0), matrixBucket(0, 0, 10, 2));
+    try testing.expectEqual(@as(u8, 0), matrixBucket(4.99, 0, 10, 2));
+    try testing.expectEqual(@as(u8, 1), matrixBucket(5, 0, 10, 2));
+    try testing.expectEqual(@as(u8, 1), matrixBucket(10, 0, 10, 2));
+
+    try testing.expectEqual(@as(u8, 0), matrixBucket(3.33, 0, 10, 3));
+    try testing.expectEqual(@as(u8, 1), matrixBucket(3.34, 0, 10, 3));
+    try testing.expectEqual(@as(u8, 1), matrixBucket(6.66, 0, 10, 3));
+    try testing.expectEqual(@as(u8, 2), matrixBucket(6.67, 0, 10, 3));
+    try testing.expectEqual(@as(u8, 2), matrixBucket(10, 0, 10, 3));
+
+    try testing.expectEqual(@as(u8, 0), matrixBucket(0, 0, 10, 4));
+    try testing.expectEqual(@as(u8, 1), matrixBucket(2.5, 0, 10, 4));
+    try testing.expectEqual(@as(u8, 2), matrixBucket(5, 0, 10, 4));
+    try testing.expectEqual(@as(u8, 3), matrixBucket(7.5, 0, 10, 4));
+    try testing.expectEqual(@as(u8, 3), matrixBucket(10, 0, 10, 4));
+
+    try testing.expectEqual(@as(u8, 2), matrixBucket(5, 5, 5, 3));
+    try testing.expectEqual(@as(u8, 0), matrixBucket(-1, 0, 10, 3));
+    try testing.expectEqual(@as(u8, 2), matrixBucket(11, 0, 10, 3));
+    try testing.expectEqual(@as(u8, 0), matrixBucket(5, 0, 10, 1));
+}
+
+test "matrixShade opacity" {
+    try testing.expectEqual(MatrixShade{ .bucket = 0, .opacity = 0 }, matrixShade(0, 0, 10, 2));
+    try testing.expectEqual(MatrixShade{ .bucket = 1, .opacity = 100 }, matrixShade(10, 0, 10, 2));
+
+    try testing.expectEqual(MatrixShade{ .bucket = 0, .opacity = 0 }, matrixShade(0, 0, 3, 3));
+    try testing.expectEqual(MatrixShade{ .bucket = 1, .opacity = 50 }, matrixShade(1, 0, 3, 3));
+    try testing.expectEqual(MatrixShade{ .bucket = 2, .opacity = 100 }, matrixShade(2, 0, 3, 3));
+
+    try testing.expectEqual(@as(u8, 0), matrixShade(0, 0, 3, 4).opacity);
+    try testing.expectEqual(@as(u8, 33), matrixShade(1, 0, 3, 4).opacity);
+    try testing.expectEqual(@as(u8, 66), matrixShade(2, 0, 3, 4).opacity);
+    try testing.expectEqual(@as(u8, 100), matrixShade(3, 0, 3, 4).opacity);
+}
+
+test "matrix shade rgba premultiplication" {
+    try testing.expectEqual([4]u8{ 0, 0, 0, 0 }, try premultiplyOpacity(.{ .r = 255, .g = 0, .b = 0 }, 0));
+    try testing.expectEqual([4]u8{ 127, 0, 0, 127 }, try premultiplyOpacity(.{ .r = 255, .g = 0, .b = 0 }, 50));
+    try testing.expectEqual([4]u8{ 255, 0, 0, 255 }, try premultiplyOpacity(.{ .r = 255, .g = 0, .b = 0 }, 100));
+    try testing.expectError(error.InvalidOpacity, premultiplyOpacity(.{ .r = 255, .g = 0, .b = 0 }, 101));
 }
