@@ -3610,7 +3610,7 @@ fn collectVectors(allocator: std.mem.Allocator, inp: inputs.Inputs, idx: usize, 
                 .vector => count += 1,
                 .vectors => |vs| count += vs.len,
                 .point => {},
-                .polygon => {},
+                .polygon, .matrix2d => {},
             }
         }
     }
@@ -3649,7 +3649,7 @@ fn collectVectors(allocator: std.mem.Allocator, inp: inputs.Inputs, idx: usize, 
                     }
                 },
                 .point => {},
-                .polygon => {},
+                .polygon, .matrix2d => {},
             }
         }
     }
@@ -3927,7 +3927,7 @@ fn sumInputVectors(inp: inputs.Inputs, idx: usize, coordinate_type: CoordinateTy
                     }
                 },
                 .point => {},
-                .polygon => {},
+                .polygon, .matrix2d => {},
             }
         }
     }
@@ -4964,7 +4964,7 @@ fn resolveElementToLine(
                     }
                 },
                 .point => {},
-                .polygon => {},
+                .polygon, .matrix2d => {},
             }
         }
         e = inputs.Point{ .x = b.x + sum_x, .y = b.y + sum_y };
@@ -6360,7 +6360,7 @@ fn getExplicitPoint(inp: inputs.Inputs, outputs: OutputsValidated, ref: ElementR
                 }
             },
             .point => {},
-            .polygon => {},
+            .polygon, .matrix2d => {},
         }
     }
 
@@ -6472,7 +6472,7 @@ fn getTransformedExplicitPoint(
                     }
                 },
                 .point => {},
-                .polygon => {},
+                .polygon, .matrix2d => {},
             }
         }
     }

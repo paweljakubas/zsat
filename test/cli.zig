@@ -1894,6 +1894,40 @@ test "zsat draw objects --help lists m2d" {
     try testing.expect(std.mem.containsAtLeast(u8, result.stdout, 1, "zsat draw m2d style --help"));
 }
 
+test "zsat draw m2d implicit datum and debug" {
+    defer cleanupOutputFiles();
+    const argv = &[_][]const u8{ zsat_path, "draw", "--out", "/dev/null", "--debug" };
+    var result = try cmdtest.run(std.testing.io, .{ .argv = argv, .stdin = "2 2 $ 0 1 2 3" });
+    defer result.deinit();
+
+    try testing.expectEqual(@as(u8, 0), result.code);
+    try testing.expect(std.mem.containsAtLeast(u8, result.stdout, 1, "2 2 $ 0 1 2 3"));
+    try testing.expect(std.mem.containsAtLeast(u8, result.stdout, 1, "e0:{m2d xy fixed last [fill:[c: black, n: 2]]}"));
+}
+
+test "zsat draw m2d explicit style bypasses outputs" {
+    defer cleanupOutputFiles();
+    const argv = &[_][]const u8{
+        zsat_path, "draw",                         "--out", "/dev/null",                "--debug",
+        "-s",      "e0:{m2d fill:[c: red, n: 3]}", "-o",    "(pt) -> (sh [[1,-1]]) pt",
+    };
+    var result = try cmdtest.run(std.testing.io, .{ .argv = argv, .stdin = "2 2 $ 0 1 2 3" });
+    defer result.deinit();
+
+    try testing.expectEqual(@as(u8, 0), result.code);
+    try testing.expect(std.mem.containsAtLeast(u8, result.stdout, 1, "e0:{m2d xy fixed last [fill:[c: red, n: 3]]}"));
+    try testing.expect(std.mem.containsAtLeast(u8, result.stdout, 1, "(sh [[1,-1]])"));
+}
+
+test "zsat draw m2d rejects wrong cell count" {
+    defer cleanupOutputFiles();
+    const argv = &[_][]const u8{ zsat_path, "draw", "--out", "/dev/null" };
+    var result = try cmdtest.run(std.testing.io, .{ .argv = argv, .stdin = "1 2 $ 0" });
+    defer result.deinit();
+
+    try testing.expect(result.code != 0);
+}
+
 test "zsat draw with poly2d style" {
     defer cleanupOutputFiles();
     const argv = &[_][]const u8{ zsat_path, "draw", "--out", "/dev/null", "-s", "e0:{poly2d fill:[c:red, o:50]}", "-o", "(pt) -> pt" };

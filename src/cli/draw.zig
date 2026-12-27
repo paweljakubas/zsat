@@ -921,11 +921,12 @@ pub fn register(init_opts: zli.InitOptions) !*zli.Command {
 fn rowStyleType(row: Inputs.InputElementRow) Styles.StyleType {
     for (row.row) |element| switch (element) {
         .polygon => return .poly2d,
+        .matrix2d => return .m2d,
         else => {},
     };
     for (row.row) |element| switch (element) {
         .point => {},
-        .polygon => {},
+        .polygon, .matrix2d => {},
         .vector, .vectors => return .vec2d,
     };
     return .pt2d;
@@ -977,6 +978,13 @@ fn implicitDatumString(alloc: std.mem.Allocator, inputs: Inputs.Inputs, style_na
     return Datum.explicitString(alloc, "vec", per_row);
 }
 
+fn isWhitespaceOnly(s: []const u8) bool {
+    for (s) |c| {
+        if (c != ' ' and c != '\n' and c != '\r' and c != '\t') return false;
+    }
+    return true;
+}
+
 fn parse(ctx: zli.CommandContext, alloc: std.mem.Allocator, environ: std.process.Environ) !ParsedData {
     const debug = ctx.flag("debug", bool);
     const styles_str = ctx.flag("styles", []const u8);
@@ -988,19 +996,25 @@ fn parse(ctx: zli.CommandContext, alloc: std.mem.Allocator, environ: std.process
     const stdin_str = try ctx.reader.allocRemaining(alloc, .limited(1024 * 1024));
     defer alloc.free(stdin_str);
 
-    const inputs_parse_result = try Inputs.inputsParser.parse(alloc, stdin_str);
-    const inputs = switch (inputs_parse_result.value) {
-        .ok => |in| in,
-        .err => {
-            return error.ParseInputsFailed;
-        },
-    };
-    if (inputs_parse_result.index < stdin_str.len) {
-        const rest = stdin_str[inputs_parse_result.index..];
-        for (rest) |c| {
-            if (c != ' ' and c != '\n' and c != '\r' and c != '\t') {
+    const matrix_parse_result = try Inputs.matrix2dInputsParser.parse(alloc, stdin_str);
+    const matrix_input: ?Inputs.Inputs = if (matrix_parse_result.value == .ok and isWhitespaceOnly(stdin_str[matrix_parse_result.index..]))
+        matrix_parse_result.value.ok
+    else
+        null;
+
+    var inputs: Inputs.Inputs = undefined;
+    if (matrix_input) |m| {
+        inputs = m;
+    } else {
+        const inputs_parse_result = try Inputs.inputsParser.parse(alloc, stdin_str);
+        inputs = switch (inputs_parse_result.value) {
+            .ok => |in| in,
+            .err => {
                 return error.ParseInputsFailed;
-            }
+            },
+        };
+        if (!isWhitespaceOnly(stdin_str[inputs_parse_result.index..])) {
+            return error.ParseInputsFailed;
         }
     }
 
@@ -1012,10 +1026,16 @@ fn parse(ctx: zli.CommandContext, alloc: std.mem.Allocator, environ: std.process
     var default_store = try config.parse(alloc, config.default_content);
     defer default_store.deinit();
     const store_ptr: ?*const config.Store = if (loaded_store) |*store| store else null;
+    const default_style_for_input = if (matrix_input != null) "e0:{m2d}" else config.default_style;
     const styles_given = !std.mem.eql(u8, styles_str, config.default_style);
-    const effective_styles_str = if (store_ptr != null and !styles_given) "" else styles_str;
+    const effective_styles_str = if (matrix_input != null and !styles_given)
+        default_style_for_input
+    else if (store_ptr != null and !styles_given)
+        ""
+    else
+        styles_str;
 
-    const collected = try collectRawDefinitions(alloc, effective_styles_str, store_ptr, &default_store, !styles_given);
+    const collected = try collectRawDefinitions(alloc, effective_styles_str, if (matrix_input != null and !styles_given) null else store_ptr, &default_store, !styles_given and !(matrix_input != null and !styles_given));
     var raw_definitions = collected.definitions;
     defer alloc.free(raw_definitions);
     const named = collected.names;
@@ -1026,7 +1046,7 @@ fn parse(ctx: zli.CommandContext, alloc: std.mem.Allocator, environ: std.process
     if (!has_builtin_e0) {
         var with_fallback: std.ArrayList(RawDefinition) = .empty;
         try with_fallback.appendSlice(alloc, raw_definitions);
-        try upsertRawDefinition(alloc, &with_fallback, "e0", config.default_style);
+        try upsertRawDefinition(alloc, &with_fallback, "e0", default_style_for_input);
         alloc.free(raw_definitions);
         raw_definitions = try with_fallback.toOwnedSlice(alloc);
     }
@@ -1286,6 +1306,10 @@ fn parse(ctx: zli.CommandContext, alloc: std.mem.Allocator, environ: std.process
         const plot_step = sv.plotSteps orelse .last;
         const coord_type = sv.coordinateSystem orelse .xy;
 
+        if (sv.styleType == .m2d) {
+            result_pairs[idx] = outputsValidated.transformationPairs[idx];
+            continue;
+        }
         const transformed = if (sv.styleType == .poly2d)
             try Outputs.toExplicitPointForPoly2d(alloc, inputs, outputsValidated, coord_orientation, plot_step, idx, coord_type)
         else

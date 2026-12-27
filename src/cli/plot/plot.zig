@@ -265,7 +265,7 @@ fn updateBounds(px: f32, py: f32, minX: *f32, maxX: *f32, minY: *f32, maxY: *f32
 
 test "walkInputRowBounds" {
     const TestVec = struct { x: f32, y: f32 };
-    const TestElem = union(enum) { point: TestVec, vector: TestVec, vectors: []const TestVec, polygon: []const []const TestVec };
+    const TestElem = union(enum) { point: TestVec, vector: TestVec, vectors: []const TestVec, polygon: []const []const TestVec, matrix2d: void };
     const TestRow = struct { row: []const TestElem };
     const TestInputs = struct { input: []const TestRow };
 
@@ -300,7 +300,7 @@ test "walkInputRowBounds" {
 
 test "walkInputRowBounds polar cumulative" {
     const Vec = struct { x: f32, y: f32 };
-    const TestElem = union(enum) { point: Vec, vector: Vec, vectors: []const Vec, polygon: []const []const Vec };
+    const TestElem = union(enum) { point: Vec, vector: Vec, vectors: []const Vec, polygon: []const []const Vec, matrix2d: void };
     const TestRow = struct { row: []const TestElem };
     const TestInputs = struct { input: []const TestRow };
 
@@ -392,6 +392,7 @@ fn walkInputRowBounds(start_x: f32, start_y: f32, input_data: anytype, row_idx: 
                     }
                 }
             },
+            .matrix2d => {},
         }
     }
 }
@@ -420,7 +421,7 @@ test "computeBounds" {
     const TestPair = struct { operation: TestOps };
 
     const TestVec = struct { x: f32, y: f32 };
-    const TestElem = union(enum) { point: TestVec, vector: TestVec, vectors: []const TestVec, polygon: []const []const TestVec };
+    const TestElem = union(enum) { point: TestVec, vector: TestVec, vectors: []const TestVec, polygon: []const []const TestVec, matrix2d: void };
     const TestRow = struct { row: []const TestElem };
     const TestInputs = struct { input: []const TestRow };
     const TestMapping = struct { from: usize, to: usize };
@@ -964,7 +965,7 @@ fn drawPolylineFromAnchor(context: *z2d.Context, start_x: f64, start_y: f64, inp
             },
             // poly2d rows are dispatched to the polygon renderer instead of
             // this vector/point polyline path.
-            .polygon => {},
+            .polygon, .matrix2d => {},
         }
     }
 }

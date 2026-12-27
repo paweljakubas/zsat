@@ -125,6 +125,7 @@ pub fn drawPoints(context: *z2d.Context, input_data: anytype, row_idx: usize, or
         },
         .vector => {},
         .vectors => {},
+        .matrix2d => {},
     };
 }
 

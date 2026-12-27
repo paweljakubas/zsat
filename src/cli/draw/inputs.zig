@@ -300,6 +300,7 @@ pub const InputElement = union(enum) {
     vector: Vector,
     vectors: []const Vector,
     polygon: []const []const Point,
+    matrix2d: Matrix2d,
 };
 
 pub const InputElementRow = struct {
@@ -460,6 +461,14 @@ fn toMatrix2d(_: std.mem.Allocator, res: matrix2dRawParserP.T) mecha.ConvertErro
 
 pub const matrix2dParser = matrix2dRawParser.convert(toMatrix2d);
 
+pub const matrix2dInputsParser = matrix2dParser.convert(struct {
+    fn conv(alloc: std.mem.Allocator, matrix: Matrix2d) mecha.ConvertError!Inputs {
+        const elements = try alloc.dupe(InputElement, &[1]InputElement{.{ .matrix2d = matrix }});
+        const rows = try alloc.dupe(InputElementRow, &[1]InputElementRow{.{ .row = elements }});
+        return Inputs{ .input = rows };
+    }
+}.conv);
+
 test "matrix2dParser" {
     var arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
     defer arena.deinit();
@@ -486,6 +495,26 @@ test "matrix2dParser" {
     const missing_separator = try matrix2dParser.parse(a, "2 2 1 2 3 4");
     try testing.expect(missing_separator.value == .err);
     // Matrix grammar validates dimensions and exact element count.
+}
+
+test "matrix2dInputsParser" {
+    var arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+
+    const r = try matrix2dInputsParser.parse(a, "1 3 $ 0 5 10");
+    try testing.expectEqual(@as(usize, 1), r.value.ok.input.len);
+    try testing.expectEqual(@as(usize, 1), r.value.ok.input[0].row.len);
+    switch (r.value.ok.input[0].row[0]) {
+        .matrix2d => |m| {
+            try testing.expectEqual(@as(u16, 1), m.dim_row);
+            try testing.expectEqual(@as(u16, 3), m.dim_col);
+            const expected = [_]f32{ 0, 5, 10 };
+            try testing.expectEqualSlices(f32, &expected, m.values);
+        },
+        else => return error.TestUnexpectedResult,
+    }
+    // One matrix becomes one input row.
 }
 
 test "inputsParser" {
