@@ -2134,10 +2134,26 @@ pub fn serializeStyle(allocator: std.mem.Allocator, style: Style) ![]const u8 {
     try parts.append(allocator, try std.fmt.allocPrint(allocator, " {s}", .{@tagName(ps)}));
 
     if (st == .m2d) {
-        const attrs = sv.attributes orelse m2dDefaultStyleValue.attributes.?;
-        const fc = attrs.fillColor orelse FillColorType{ .value = .black };
-        const fn_ = attrs.fillNum orelse FillNumType.defaultFillNumType();
-        try parts.append(allocator, try std.fmt.allocPrint(allocator, " [fill:[c: {s}, n: {}]]}}", .{
+        const base = m2dDefaultStyleValue.attributes.?;
+        const attrs = sv.attributes orelse base;
+        const l = attrs.lineWidth orelse base.lineWidth.?;
+        const lc = attrs.lineColor orelse base.lineColor.?;
+        const lo = attrs.lineOpacity orelse base.lineOpacity.?;
+        const le = attrs.lineCap orelse base.lineCap.?;
+        const lj = attrs.lineJoin orelse base.lineJoin.?;
+        const has_dashing = attrs.lineDashing != null;
+        const ld = attrs.lineDashing orelse LineDashingType.defaultLineDashingType();
+        const dash_value = try dashingValue(allocator, has_dashing, ld);
+        defer allocator.free(dash_value);
+        const fc = attrs.fillColor orelse base.fillColor.?;
+        const fn_ = attrs.fillNum orelse base.fillNum.?;
+        try parts.append(allocator, try std.fmt.allocPrint(allocator, " [line:[l:{}, c: {s}, o: {}, e:{s}, j: {s}, d:{s}], fill:[c: {s}, n: {}]]}}", .{
+            l.value,
+            @tagName(lc.value),
+            lo.value,
+            @tagName(le.value),
+            @tagName(lj.value),
+            dash_value,
             @tagName(fc.value),
             fn_.value,
         }));
@@ -2302,6 +2318,34 @@ pub fn serializeStyleMinimal(allocator: std.mem.Allocator, name: []const u8, sty
 
     if (style_type == .m2d) {
         const m2d_attrs = m2dDefaultStyleValue.attributes.?;
+        var line_fields: std.ArrayList([]const u8) = .empty;
+        defer line_fields.deinit(allocator);
+        const width = attrs.lineWidth orelse m2d_attrs.lineWidth.?;
+        if (width.reference != m2d_attrs.lineWidth.?.reference or width.value != m2d_attrs.lineWidth.?.value) try line_fields.append(allocator, try std.fmt.allocPrint(allocator, "{s}:{}", .{ lineWidthTag(width.reference), width.value }));
+        const line_color = attrs.lineColor orelse m2d_attrs.lineColor.?;
+        if (line_color.value != m2d_attrs.lineColor.?.value) try line_fields.append(allocator, try std.fmt.allocPrint(allocator, "c:{s}", .{@tagName(line_color.value)}));
+        const line_opacity = attrs.lineOpacity orelse m2d_attrs.lineOpacity.?;
+        if (line_opacity.value != m2d_attrs.lineOpacity.?.value) try line_fields.append(allocator, try std.fmt.allocPrint(allocator, "o:{}", .{line_opacity.value}));
+        const cap = attrs.lineCap orelse m2d_attrs.lineCap.?;
+        if (cap.value != m2d_attrs.lineCap.?.value) try line_fields.append(allocator, try std.fmt.allocPrint(allocator, "e:{s}", .{@tagName(cap.value)}));
+        const join = attrs.lineJoin orelse m2d_attrs.lineJoin.?;
+        if (join.value != m2d_attrs.lineJoin.?.value) try line_fields.append(allocator, try std.fmt.allocPrint(allocator, "j:{s}", .{@tagName(join.value)}));
+        if (attrs.lineDashing) |dashing| {
+            if (dashing.onOff.len == 0) {
+                try line_fields.append(allocator, try allocator.dupe(u8, "d:none"));
+            } else {
+                var dashes: std.ArrayList([]const u8) = .empty;
+                defer dashes.deinit(allocator);
+                for (dashing.onOff, 0..) |v, i| {
+                    if (i > 0) try dashes.append(allocator, try allocator.dupe(u8, ", "));
+                    try dashes.append(allocator, try std.fmt.allocPrint(allocator, "{}", .{v}));
+                }
+                try line_fields.append(allocator, try std.fmt.allocPrint(allocator, "{s}:[{s}] {}", .{ dashingTag(dashing.reference), try std.mem.join(allocator, "", dashes.items), dashing.offset }));
+            }
+        }
+        if (line_fields.items.len > 0) {
+            try body.append(allocator, try std.fmt.allocPrint(allocator, "line:[{s}]", .{try std.mem.join(allocator, ", ", line_fields.items)}));
+        }
         var fill_fields: std.ArrayList([]const u8) = .empty;
         defer fill_fields.deinit(allocator);
         const fill_color = attrs.fillColor orelse m2d_attrs.fillColor.?;
@@ -2459,7 +2503,7 @@ test "m2d style defaults and serialization" {
     try testing.expectEqual(@as(u8, 2), resolved.styleValue.attributes.?.fillNum.?.value);
     try testing.expectEqual(@as(u16, 0), resolved.styleValue.attributes.?.lineWidth.?.value);
     const debug_text = try serializeStyle(a, resolved);
-    try testing.expectEqualStrings("e0:{m2d xy fixed last [fill:[c: black, n: 2]]}", debug_text);
+    try testing.expectEqualStrings("e0:{m2d xy fixed last [line:[l:0, c: black, o: 100, e:none, j: none, d:none], fill:[c: black, n: 2]]}", debug_text);
     const saved = try serializeStyleMinimal(a, "e0", resolved);
     try testing.expectEqualStrings("e0:{m2d}", saved);
 
@@ -2509,6 +2553,9 @@ test "serializeStyleMinimal saves a style that reads back the same" {
         "e0:{m2d}",
         "e0:{m2d fill:[c: red, n: 3]}",
         "e0:{m2d fill:[n: 4]}",
+        "e0:{m2d line:none}",
+        "e0:{m2d line:[lO: 1, c: red, o: 50]}",
+        "e0:{m2d line:[l: 2, e: round, j: bevel, d: [2, 3] 5], fill:[c: blue, n: 3]}",
     };
 
     for (cases) |case| {

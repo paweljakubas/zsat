@@ -1871,7 +1871,7 @@ test "zsat draw m2d --help" {
 
     try testing.expectEqual(std.process.Child.Term{ .exited = 0 }, result.term);
     try testing.expect(std.mem.containsAtLeast(u8, result.stdout, 1, "dimRow dimCol $"));
-    try testing.expect(std.mem.containsAtLeast(u8, result.stdout, 1, "no border line"));
+    try testing.expect(std.mem.containsAtLeast(u8, result.stdout, 1, "optional border line"));
     try testing.expect(std.mem.containsAtLeast(u8, result.stdout, 1, "fillNum"));
     try testing.expect(std.mem.containsAtLeast(u8, result.stdout, 1, "minimum and maximum"));
     try testing.expect(std.mem.containsAtLeast(u8, result.stdout, 1, "m2d style --help"));
@@ -1888,7 +1888,9 @@ test "zsat draw m2d style --help" {
     try testing.expect(std.mem.containsAtLeast(u8, result.stdout, 1, "fill:[c:COLOR, n:SHADE-COUNT]"));
     try testing.expect(std.mem.containsAtLeast(u8, result.stdout, 1, "black"));
     try testing.expect(std.mem.containsAtLeast(u8, result.stdout, 1, "minimum 2"));
-    // Matrix style help documents fill color and shade count.
+    try testing.expect(std.mem.containsAtLeast(u8, result.stdout, 1, "line:[...]"));
+    try testing.expect(std.mem.containsAtLeast(u8, result.stdout, 1, "line:none"));
+    // Matrix style help documents fill, cell border line, and defaults.
 }
 
 test "zsat draw objects --help lists m2d" {
@@ -1910,7 +1912,7 @@ test "zsat draw m2d implicit datum and debug" {
 
     try testing.expectEqual(@as(u8, 0), result.code);
     try testing.expect(std.mem.containsAtLeast(u8, result.stdout, 1, "2 2 $ 0 1 2 3"));
-    try testing.expect(std.mem.containsAtLeast(u8, result.stdout, 1, "e0:{m2d xy fixed last [fill:[c: black, n: 2]]}"));
+    try testing.expect(std.mem.containsAtLeast(u8, result.stdout, 1, "e0:{m2d xy fixed last [line:[l:0, c: black, o: 100, e:none, j: none, d:none], fill:[c: black, n: 2]]}"));
 }
 
 test "zsat draw m2d explicit style bypasses outputs" {
@@ -1923,7 +1925,7 @@ test "zsat draw m2d explicit style bypasses outputs" {
     defer result.deinit();
 
     try testing.expectEqual(@as(u8, 0), result.code);
-    try testing.expect(std.mem.containsAtLeast(u8, result.stdout, 1, "e0:{m2d xy fixed last [fill:[c: red, n: 3]]}"));
+    try testing.expect(std.mem.containsAtLeast(u8, result.stdout, 1, "e0:{m2d xy fixed last [line:[l:0, c: black, o: 100, e:none, j: none, d:none], fill:[c: red, n: 3]]}"));
     try testing.expect(std.mem.containsAtLeast(u8, result.stdout, 1, "(sh [[1,-1]])"));
 }
 
@@ -1955,6 +1957,57 @@ test "zsat draw m2d renders full surface shade buckets" {
     try testing.expectEqual(zigimg.color.Rgba32{ .r = 255, .g = 128, .b = 128, .a = 255 }, try pngPixel(png, 300, 20));
     try testing.expectEqual(zigimg.color.Rgba32{ .r = 255, .g = 128, .b = 128, .a = 255 }, try pngPixel(png, 300, 579));
     try testing.expectEqual(zigimg.color.Rgba32{ .r = 255, .g = 0, .b = 0, .a = 255 }, try pngPixel(png, 579, 300));
+}
+
+test "zsat draw m2d line none matches default" {
+    const filenames = [_][]const u8{ "m2d_line_default.png", "m2d_line_none.png" };
+    defer for (filenames) |f| std.Io.Dir.cwd().deleteFile(std.testing.io, f) catch {};
+    const stdin = "2 2 $ 0 5 10 15";
+
+    var default = try cmdtest.run(std.testing.io, .{
+        .argv = &[_][]const u8{ zsat_path, "draw", "--out", filenames[0], "-s", "e0:{m2d fill:[c:red, n:3]}" },
+        .stdin = stdin,
+    });
+    defer default.deinit();
+    try testing.expectEqual(@as(u8, 0), default.code);
+
+    var none = try cmdtest.run(std.testing.io, .{
+        .argv = &[_][]const u8{ zsat_path, "draw", "--out", filenames[1], "-s", "e0:{m2d line:none fill:[c:red, n:3]}" },
+        .stdin = stdin,
+    });
+    defer none.deinit();
+    try testing.expectEqual(@as(u8, 0), none.code);
+
+    const default_png = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, filenames[0], testing.allocator, .limited(1 << 20));
+    defer testing.allocator.free(default_png);
+    const none_png = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, filenames[1], testing.allocator, .limited(1 << 20));
+    defer testing.allocator.free(none_png);
+
+    try testing.expectEqualSlices(u8, default_png, none_png);
+    try testing.expectEqual(zigimg.color.Rgba32{ .r = 255, .g = 128, .b = 128, .a = 255 }, try pngPixel(none_png, 300, 150));
+}
+
+test "zsat draw m2d line draws cell borders" {
+    const filename = "m2d_line_borders.png";
+    defer std.Io.Dir.cwd().deleteFile(std.testing.io, filename) catch {};
+    var result = try cmdtest.run(std.testing.io, .{
+        .argv = &[_][]const u8{ zsat_path, "draw", "--out", filename, "-s", "e0:{m2d fill:[c:red, n:3], line:[lO:2, c:blue]}" },
+        .stdin = "2 2 $ 0 5 10 15",
+    });
+    defer result.deinit();
+    try testing.expectEqual(@as(u8, 0), result.code);
+
+    const png = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, filename, testing.allocator, .limited(1 << 20));
+    defer testing.allocator.free(png);
+
+    const blue = zigimg.color.Rgba32{ .r = 0, .g = 0, .b = 255, .a = 255 };
+    try testing.expectEqual(blue, try pngPixel(png, 300, 300));
+    try testing.expectEqual(blue, try pngPixel(png, 20, 150));
+    try testing.expectEqual(blue, try pngPixel(png, 580, 450));
+    try testing.expectEqual(zigimg.color.Rgba32{ .r = 255, .g = 255, .b = 255, .a = 255 }, try pngPixel(png, 150, 150));
+    try testing.expectEqual(zigimg.color.Rgba32{ .r = 255, .g = 128, .b = 128, .a = 255 }, try pngPixel(png, 450, 150));
+    try testing.expectEqual(zigimg.color.Rgba32{ .r = 255, .g = 0, .b = 0, .a = 255 }, try pngPixel(png, 150, 450));
+    try testing.expectEqual(zigimg.color.Rgba32{ .r = 255, .g = 0, .b = 0, .a = 255 }, try pngPixel(png, 450, 450));
 }
 
 test "zsat draw m2d output transforms are bypassed" {

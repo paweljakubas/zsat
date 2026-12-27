@@ -613,7 +613,7 @@ fn matrixDimsOfRow(input_data: anytype, row_idx: usize) ?struct { dim_row: u16, 
     return null;
 }
 
-fn drawMatrix2d(context: *z2d.Context, styles: anytype, mappings: anytype, row_idx: usize, input_data: anytype, origin_x: f64, origin_y: f64, x_scale: f64, y_scale: f64, min_y: f64, max_y: f64) !void {
+fn drawMatrix2d(context: *z2d.Context, styles: anytype, mappings: anytype, row_idx: usize, input_data: anytype, origin_x: f64, origin_y: f64, x_scale: f64, y_scale: f64, min_y: f64, max_y: f64, stroke: LineStyle) !void {
     if (row_idx >= input_data.input.len) return;
     const style_idx = styleIndexForRow(mappings, row_idx);
     if (style_idx >= styles.len) return;
@@ -655,6 +655,27 @@ fn drawMatrix2d(context: *z2d.Context, styles: anytype, mappings: anytype, row_i
             try context.lineTo(px0, py1);
             try context.closePath();
             try context.fill();
+        }
+    }
+
+    if (stroke.width <= 0) return;
+    context.setSourceToPixel(.{ .rgba = .{ .r = stroke.r, .g = stroke.g, .b = stroke.b, .a = stroke.a } });
+    context.setLineWidth(stroke.width);
+    context.setLineCapMode(stroke.cap_mode);
+    context.setLineJoinMode(stroke.join_mode);
+    for (0..m.dim_row) |r| {
+        const py0 = @max(min_y, @round(origin_y - (row_count - @as(f64, @floatFromInt(r))) * y_scale));
+        const py1 = @min(max_y, @round(origin_y - (row_count - @as(f64, @floatFromInt(r)) - 1) * y_scale));
+        for (0..m.dim_col) |c| {
+            const px0 = @round(origin_x + @as(f64, @floatFromInt(c)) * x_scale);
+            const px1 = @round(origin_x + (@as(f64, @floatFromInt(c)) + 1) * x_scale);
+            context.resetPath();
+            try context.moveTo(px0, py0);
+            try context.lineTo(px1, py0);
+            try context.lineTo(px1, py1);
+            try context.lineTo(px0, py1);
+            try context.closePath();
+            try context.stroke();
         }
     }
 }
@@ -1838,7 +1859,7 @@ pub fn plot_via_z2d(io: std.Io, parsed_data: anytype, output_path: ?[]const u8) 
             context.setLineJoinMode(style.join_mode);
 
             if (isM2dStyle(parsed_data.styles, parsed_data.datum.mappings, row_idx)) {
-                try drawMatrix2d(&context, parsed_data.styles, parsed_data.datum.mappings, row_idx, input_data, origin_x, origin_y, x_scale, y_scale, min_y, max_y);
+                try drawMatrix2d(&context, parsed_data.styles, parsed_data.datum.mappings, row_idx, input_data, origin_x, origin_y, x_scale, y_scale, min_y, max_y, style);
                 continue;
             }
             if (row_idx < coord_types.len) {
