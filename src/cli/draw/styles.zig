@@ -207,6 +207,8 @@ pub const LegendLine = struct {
     lineCap: ?LineCapType = null,
     lineJoin: ?LineJoinType = null,
     lineDashing: ?LineDashingType = null,
+    // border only: gap in pixels between the frame and the boxes/labels.
+    spacing: ?u16 = null,
 };
 
 pub const LegendTxt = struct {
@@ -253,6 +255,8 @@ pub const Attributes = struct {
     txtSize: ?u16 = null,
     txtOpacity: ?u8 = null,
     txtFont: ?[]const u8 = null,
+    // legend border only: gap in pixels between the frame and its contents.
+    spacing: ?u16 = null,
     legend: ?LegendStyle = null,
 };
 
@@ -284,7 +288,7 @@ fn attributesEmpty(a: Attributes) bool {
         a.fillColor == null and a.fillOpacity == null and a.fillNum == null and
         a.pointColor == null and a.pointOpacity == null and a.pointEnabled == null and
         a.txtEnabled == null and a.txtColor == null and a.txtSize == null and
-        a.txtOpacity == null and a.txtFont == null and a.legend == null;
+        a.txtOpacity == null and a.txtFont == null and a.spacing == null and a.legend == null;
 }
 
 const AttributesUnion = union(enum) {
@@ -307,6 +311,7 @@ const AttributesUnion = union(enum) {
     txtSize: u16,
     txtOpacity: u8,
     txtFont: []const u8,
+    spacing: u16,
     legendBlock: LegendStyle,
 };
 
@@ -589,6 +594,19 @@ const lineWidthWParserRaw = mecha.combine(.{
 const lineWidthWUnionParser = lineWidthWParserRaw.convert(struct {
     fn conv(_: std.mem.Allocator, res: u16) mecha.ConvertError!AttributesUnion {
         return AttributesUnion{ .lineWidth = .{ .reference = .output, .value = res } };
+    }
+}.conv);
+
+const legendSpacingParserRaw = mecha.combine(.{
+    mecha.oneOf(.{ mecha.string("spacing"), mecha.string("s") }).discard(),
+    common.skipWhitespace,
+    mecha.ascii.char(':').discard(),
+    common.skipWhitespace,
+    mecha.int(u16, .{}),
+});
+const legendSpacingUnionParser = legendSpacingParserRaw.convert(struct {
+    fn conv(_: std.mem.Allocator, res: u16) mecha.ConvertError!AttributesUnion {
+        return AttributesUnion{ .spacing = res };
     }
 }.conv);
 
@@ -1186,6 +1204,7 @@ fn manyToAttributes(arena: std.mem.Allocator, fields: []AttributesUnion) mecha.C
         .txtSize => |f| res.txtSize = f,
         .txtOpacity => |f| res.txtOpacity = f,
         .txtFont => |f| res.txtFont = f,
+        .spacing => |f| res.spacing = f,
         .legendBlock => |f| res.legend = f,
     };
 
@@ -1669,6 +1688,7 @@ fn lineAttrsToLegendLine(attrs: Attributes) LegendLine {
         .lineCap = attrs.lineCap,
         .lineJoin = attrs.lineJoin,
         .lineDashing = attrs.lineDashing,
+        .spacing = attrs.spacing,
     };
 }
 
@@ -1677,7 +1697,21 @@ const legendLineBlockAttrsParser = lineBlockAttrsParser.convert(struct {
         return lineAttrsToLegendLine(attrs);
     }
 }.conv);
-const legendBorderBlockAttrsParser = mecha.many(mecha.oneOf(.{ lineWidthWUnionParser, lineBlockAttrUnionParser }), .{ .separator = attributeSeparatorParser }).convert(manyToAttributes).convert(struct {
+// In `border`, `w`/`width` is the frame thickness and `s`/`spacing` is the
+// gap between the frame and its contents (unlike `line`, where `s` is the
+// line thickness).
+const legendBorderAttrUnionParser = mecha.oneOf(.{
+    lineWidthWUnionParser,
+    lineWidthUnionParser,
+    legendSpacingUnionParser,
+    lineColorUnionParser,
+    lineOpacityUnionParser,
+    lineCapUnionParser,
+    lineJoinUnionParser,
+    lineDashingNullParser,
+    lineDashingUnionParser,
+});
+const legendBorderBlockAttrsParser = mecha.many(legendBorderAttrUnionParser, .{ .separator = attributeSeparatorParser }).convert(manyToAttributes).convert(struct {
     fn conv(_: std.mem.Allocator, attrs: Attributes) mecha.ConvertError!LegendLine {
         return lineAttrsToLegendLine(attrs);
     }
@@ -1903,6 +1937,7 @@ fn mergeLegendLine(dst: *?LegendLine, src: ?LegendLine) void {
             if (s.lineCap) |v| d.lineCap = v;
             if (s.lineJoin) |v| d.lineJoin = v;
             if (s.lineDashing) |v| d.lineDashing = v;
+            if (s.spacing) |v| d.spacing = v;
         } else {
             dst.* = s;
         }
@@ -1943,6 +1978,7 @@ fn mergeAttributes(dst: *Attributes, src: Attributes) void {
     if (src.txtColor) |v| dst.txtColor = v;
     if (src.txtSize) |v| dst.txtSize = v;
     if (src.txtOpacity) |v| dst.txtOpacity = v;
+    if (src.spacing) |v| dst.spacing = v;
     if (src.txtFont) |v| dst.txtFont = v;
     if (src.legend) |sl| {
         if (!sl.enabled) {
@@ -2713,7 +2749,8 @@ fn legendLineBlock(allocator: std.mem.Allocator, name: []const u8, line: ?Legend
         explicit.lineOpacity == null and
         explicit.lineCap == null and
         explicit.lineJoin == null and
-        explicit.lineDashing == null;
+        explicit.lineDashing == null and
+        explicit.spacing == null;
     if (is_none) return std.fmt.allocPrint(allocator, "{s}:none", .{name});
 
     var fields: std.ArrayList([]const u8) = .empty;
@@ -2749,6 +2786,10 @@ fn legendLineBlock(allocator: std.mem.Allocator, name: []const u8, line: ?Legend
                 try fields.append(allocator, try std.fmt.allocPrint(allocator, "{s}:[{s}] {}", .{ dashingTag(dashing.reference), try std.mem.join(allocator, "", dashes.items), dashing.offset }));
             }
         }
+    }
+    if (is_border and (full or explicit.spacing != null)) {
+        const sp = if (line) |l| l.spacing orelse 4 else 4;
+        try fields.append(allocator, try std.fmt.allocPrint(allocator, "s:{}", .{sp}));
     }
     const inner = try std.mem.join(allocator, ", ", fields.items);
     defer allocator.free(inner);
@@ -3335,6 +3376,8 @@ test "serializeStyleMinimal saves a style that reads back the same" {
         "e0:{m2d legend:[o:left, txt:[o:right]]}",
         "e0:{m2d legend:[o:down, txt:[o:up, opacity:60]]}",
         "e0:{m2d legend:[o:up, txt:[o:down], border:[w:12]]}",
+        "e0:{m2d legend:[o:right, border:[s:15, w:1, c:grey]]}",
+        "e0:{m2d legend:[border:[spacing:20]]}",
     };
 
     for (cases) |case| {
@@ -3382,6 +3425,36 @@ test "m2d legend border width, line s width and txt location" {
 
     const bad_txt_loc = try stylesParser.parse(a, "e0:{m2d legend:[o:right, txt:[o:up]]}");
     try testing.expect(bad_txt_loc.value == .err or bad_txt_loc.index != "e0:{m2d legend:[o:right, txt:[o:up]]}".len);
+}
+
+test "m2d legend border spacing" {
+    var arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+
+    const parsed = try stylesParser.parse(a, "e0:{m2d legend:[o:right, border:[s:15, w:1, c:grey]]}");
+    try testing.expect(parsed.value == .ok);
+    const resolved = try resolveStyles(a, parsed.value.ok);
+    const legend = resolved[0].styleValue.attributes.?.legend.?;
+    try testing.expectEqual(@as(u16, 15), legend.border.?.spacing.?);
+    try testing.expectEqual(LineWidthType{ .reference = .output, .value = 1 }, legend.border.?.lineWidth.?);
+    const debug_text = try serializeStyle(a, resolved[0]);
+    try testing.expect(std.mem.indexOf(u8, debug_text, "s:15") != null);
+    try testing.expect(std.mem.indexOf(u8, debug_text, "border:[w:1,") != null);
+
+    const alias = try stylesParser.parse(a, "e0:{m2d legend:[border:[spacing:20]]}");
+    try testing.expect(alias.value == .ok);
+    const alias_resolved = try resolveStyles(a, alias.value.ok);
+    try testing.expectEqual(@as(u16, 20), alias_resolved[0].styleValue.attributes.?.legend.?.border.?.spacing.?);
+
+    // `s` in legend `line` still means line thickness, not spacing.
+    const line_s = try stylesParser.parse(a, "e0:{m2d legend:[line:[s:2], border:[s:15]]}");
+    try testing.expect(line_s.value == .ok);
+    const line_resolved = try resolveStyles(a, line_s.value.ok);
+    const line_legend = line_resolved[0].styleValue.attributes.?.legend.?;
+    try testing.expectEqual(LineWidthType{ .reference = .output, .value = 2 }, line_legend.line.?.lineWidth.?);
+    try testing.expect(line_legend.line.?.spacing == null);
+    try testing.expectEqual(@as(u16, 15), line_legend.border.?.spacing.?);
 }
 
 test "serializeStyleMinimal folds an inherited base into the saved line" {

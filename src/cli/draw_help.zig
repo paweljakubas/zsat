@@ -823,10 +823,12 @@ pub const m2d_style_help =
     \\                         (default right). min/max label the end boxes
     \\                         (default matrix range). line:[s:N, ...] outlines
     \\                         each box (s thickness in pixels, default matrix
-    \\                         line). border:[w:N, ...] frames the whole legend
-    \\                         (boxes and labels; w or width thickness in pixels,
-    \\                         default 1 when border is given; w:0 or
-    \\                         border:none turns it off).
+    \\                         line). border:[w:N, s:N, ...] frames the whole
+    \\                         legend (boxes and labels): w or width is the
+    \\                         frame thickness in pixels (default 1 when
+    \\                         border is given; w:0 or border:none turns it
+    \\                         off), and s or spacing is the gap between the
+    \\                         frame and its contents in pixels (default 4).
     \\  legend txt          -- txt:[c:COLOR, s:SIZE, f:FONT, o:LOC, opacity:N]
     \\                         prints bucket values inside the legend border
     \\                         frame when enabled, also when matrix txt is on.

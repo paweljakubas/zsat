@@ -937,7 +937,8 @@ fn buildLegendPlan(context: *z2d.Context, io: std.Io, metrics: *text_metrics.Cac
         const stack_h = if (is_vertical) @as(f64, @floatFromInt(n)) * dy else dy;
         const stroke = try resolveLegendLine(context, attrs, legend.line, true, height, pixel_scale);
         const border = try resolveLegendLine(context, attrs, legend.border, false, height, pixel_scale);
-        const pad = stroke.width * 0.5 + border.width * 0.5 + 4.0 * pixel_scale;
+        const border_spacing: f64 = if (legend.border) |b| @floatFromInt(b.spacing orelse 4) else 4.0;
+        const pad = stroke.width * 0.5 + border.width * 0.5 + border_spacing * pixel_scale;
 
         const min_val = legend.min orelse @as(f64, range.min);
         const max_val = legend.max orelse @as(f64, range.max);

@@ -77,7 +77,7 @@ fn pngRedInkInsideGreyFrame(png: []const u8) !bool {
     const mid_y = (min_y + max_y) / 2;
 
     var top_found = false;
-    var y: u32 = min_y -| 30;
+    var y: u32 = min_y -| 200;
     while (y < min_y -| 1) : (y += 1) {
         var ok = true;
         var x: u32 = mid_x -| 6;
@@ -88,7 +88,7 @@ fn pngRedInkInsideGreyFrame(png: []const u8) !bool {
     }
     var bot_found = false;
     y = max_y + 2;
-    while (y < @min(h, max_y + 31)) : (y += 1) {
+    while (y < @min(h, max_y + 201)) : (y += 1) {
         var ok = true;
         var x: u32 = mid_x -| 6;
         while (x < mid_x + 7) : (x += 1) {
@@ -97,7 +97,7 @@ fn pngRedInkInsideGreyFrame(png: []const u8) !bool {
         if (ok) bot_found = true;
     }
     var left_found = false;
-    var x: u32 = min_x -| 40;
+    var x: u32 = min_x -| 200;
     while (x < min_x -| 1) : (x += 1) {
         var ok = true;
         y = mid_y -| 5;
@@ -108,7 +108,7 @@ fn pngRedInkInsideGreyFrame(png: []const u8) !bool {
     }
     var right_found = false;
     x = max_x + 2;
-    while (x < @min(w, max_x + 41)) : (x += 1) {
+    while (x < @min(w, max_x + 201)) : (x += 1) {
         var ok = true;
         y = mid_y -| 5;
         while (y < @min(h, mid_y + 6)) : (y += 1) {
@@ -2430,6 +2430,55 @@ test "zsat draw m2d legend bucket middle and boundary values" {
         }
         try testing.expect(try pngRedInkInsideGreyFrame(png.raw));
     }
+}
+
+fn firstNonWhiteAtRow(png: *const LoadedPng, y: u32, x0: u32) ?u32 {
+    var x = x0;
+    while (x < png.img.width) : (x += 1) {
+        const px = png.at(x, y);
+        if (px.r < 245 or px.g < 245 or px.b < 245) return x;
+    }
+    return null;
+}
+
+test "zsat draw m2d legend border spacing" {
+    const filenames = [_][]const u8{ "m2d_leg_space_base.png", "m2d_leg_space_big.png" };
+    defer for (filenames) |f| std.Io.Dir.cwd().deleteFile(std.testing.io, f) catch {};
+    const stdin = "1 3 $ 0 1 2";
+    const base = "e0:{m2d fill:[c:steelblue, n:3], line:[s:1, c:blue], legend:[dx:20, dy:30, n:3, o:right, txt:[c:red, s:12], border:[w:1, c:grey]]}";
+    const big = "e0:{m2d fill:[c:steelblue, n:3], line:[s:1, c:blue], legend:[dx:20, dy:30, n:3, o:right, txt:[c:red, s:12], border:[s:30, w:1, c:grey]]}";
+
+    var r_base = try cmdtest.run(std.testing.io, .{ .argv = &[_][]const u8{ zsat_path, "draw", "--out", filenames[0], "-s", base }, .stdin = stdin });
+    defer r_base.deinit();
+    try testing.expectEqual(@as(u8, 0), r_base.code);
+    var r_big = try cmdtest.run(std.testing.io, .{ .argv = &[_][]const u8{ zsat_path, "draw", "--out", filenames[1], "--debug", "-s", big }, .stdin = stdin });
+    defer r_big.deinit();
+    try testing.expectEqual(@as(u8, 0), r_big.code);
+    try testing.expect(std.mem.containsAtLeast(u8, r_big.stdout, 1, "s:30"));
+
+    var base_png = try loadPngFile(filenames[0]);
+    defer base_png.deinit();
+    var big_png = try loadPngFile(filenames[1]);
+    defer big_png.deinit();
+
+    // Larger spacing grows the canvas on the legend side but not the matrix.
+    try testing.expect(big_png.img.width >= base_png.img.width + 40);
+    var y: u32 = 20;
+    while (y < 580) : (y += 5) {
+        var x: u32 = 20;
+        while (x < 580) : (x += 5) {
+            try testing.expectEqual(base_png.at(x, y), big_png.at(x, y));
+        }
+    }
+
+    // The frame's matrix-side border stays in place while the boxes move
+    // away from it by the extra spacing.
+    try testing.expect(pngIsFrameGrey(base_png.at(590, 300)) or pngIsFrameGrey(base_png.at(591, 300)));
+    try testing.expect(pngIsFrameGrey(big_png.at(590, 300)) or pngIsFrameGrey(big_png.at(591, 300)));
+    const base_box_x = firstNonWhiteAtRow(&base_png, 300, 593).?;
+    const big_box_x = firstNonWhiteAtRow(&big_png, 300, 593).?;
+    try testing.expect(big_box_x >= base_box_x + 20);
+    try testing.expect(try pngRedInkInsideGreyFrame(big_png.raw));
 }
 
 test "zsat draw m2d legend values are inside border for all orientations" {
