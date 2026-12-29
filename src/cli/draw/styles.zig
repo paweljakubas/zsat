@@ -207,6 +207,25 @@ pub const M2dMode = enum {
     contour,
 };
 
+/// Level-value labels for `lines` in m2d contour mode. Off by default; a
+/// `txt:[...]` block turns them on, with the same attributes as cell `txt`.
+pub const ContourTxt = struct {
+    enabled: ?bool = null,
+    color: ?common.ColorName = null,
+    size: ?u16 = null,
+    opacity: ?u8 = null,
+    font: ?[]const u8 = null,
+};
+
+/// `lines` block for m2d `mode:contour`: `n` levels drawn with color `c` and
+/// width `w` in pixels, plus optional level-value labels in `txt`.
+pub const ContourLines = struct {
+    n: ?u8 = null,
+    color: ?common.ColorName = null,
+    width: ?u16 = null,
+    txt: ?ContourTxt = null,
+};
+
 pub const LegendLine = struct {
     lineWidth: ?LineWidthType = null,
     lineColor: ?LineColorType = null,
@@ -264,6 +283,7 @@ pub const Attributes = struct {
     // legend border only: gap in pixels between the frame and its contents.
     spacing: ?u16 = null,
     mode: ?M2dMode = null,
+    lines: ?ContourLines = null,
     legend: ?LegendStyle = null,
 };
 
@@ -295,7 +315,7 @@ fn attributesEmpty(a: Attributes) bool {
         a.fillColor == null and a.fillOpacity == null and a.fillNum == null and
         a.pointColor == null and a.pointOpacity == null and a.pointEnabled == null and
         a.txtEnabled == null and a.txtColor == null and a.txtSize == null and
-        a.txtOpacity == null and a.txtFont == null and a.spacing == null and a.mode == null and a.legend == null;
+        a.txtOpacity == null and a.txtFont == null and a.spacing == null and a.mode == null and a.lines == null and a.legend == null;
 }
 
 const AttributesUnion = union(enum) {
@@ -1922,6 +1942,135 @@ const m2dModeBlockUnionParser = m2dModeBlockParserRaw.convert(struct {
     }
 }.conv);
 
+const ContourTxtAttrUnion = union(enum) {
+    color: common.ColorName,
+    size: u16,
+    opacity: u8,
+    font: []const u8,
+};
+
+const contourTxtAttrUnionParser = mecha.oneOf(.{
+    txtColorParserRaw.convert(struct {
+        fn conv(_: std.mem.Allocator, res: common.ColorName) mecha.ConvertError!ContourTxtAttrUnion {
+            return ContourTxtAttrUnion{ .color = res };
+        }
+    }.conv),
+    txtSizeParserRaw.convert(struct {
+        fn conv(_: std.mem.Allocator, res: u16) mecha.ConvertError!ContourTxtAttrUnion {
+            return ContourTxtAttrUnion{ .size = res };
+        }
+    }.conv),
+    txtOpacityParserRaw.convert(struct {
+        fn conv(_: std.mem.Allocator, res: u8) mecha.ConvertError!ContourTxtAttrUnion {
+            return ContourTxtAttrUnion{ .opacity = try validateOpacity(res) };
+        }
+    }.conv),
+    txtFontParserRaw.convert(struct {
+        fn conv(_: std.mem.Allocator, res: []const u8) mecha.ConvertError!ContourTxtAttrUnion {
+            return ContourTxtAttrUnion{ .font = res };
+        }
+    }.conv),
+});
+
+fn manyToContourTxt(arena: std.mem.Allocator, fields: []ContourTxtAttrUnion) mecha.ConvertError!ContourTxt {
+    var res = ContourTxt{ .enabled = true };
+    for (fields) |field| switch (field) {
+        .color => |v| res.color = v,
+        .size => |v| res.size = v,
+        .opacity => |v| res.opacity = v,
+        .font => |v| res.font = v,
+    };
+    arena.free(fields);
+    return res;
+}
+
+const contourTxtBlockAttrsParser = mecha.many(contourTxtAttrUnionParser, .{ .separator = attributeSeparatorParser, .min = 1 }).convert(manyToContourTxt);
+
+const contourTxtContentParser = mecha.oneOf(.{
+    mecha.string("none").convert(struct {
+        fn conv(_: std.mem.Allocator, _: []const u8) mecha.ConvertError!ContourTxt {
+            return .{ .enabled = false };
+        }
+    }.conv),
+    mecha.combine(.{ skipOpenRecBracket, common.skipWhitespace, contourTxtBlockAttrsParser, skipCloseRecBracket }),
+});
+
+const contourTxtParserRaw = mecha.combine(.{
+    mecha.string("txt").discard(),
+    common.skipWhitespace,
+    mecha.ascii.char(':').discard(),
+    common.skipWhitespace,
+    contourTxtContentParser,
+});
+
+const ContourAttrUnion = union(enum) {
+    n: u8,
+    color: common.ColorName,
+    width: u16,
+    txt: ContourTxt,
+};
+
+const contourNParserRaw = mecha.combine(.{
+    mecha.string("n").discard(),
+    common.skipWhitespace,
+    mecha.ascii.char(':').discard(),
+    common.skipWhitespace,
+    mecha.int(u8, .{}),
+});
+
+const contourAttrUnionParser = mecha.oneOf(.{
+    contourNParserRaw.convert(struct {
+        fn conv(_: std.mem.Allocator, res: u8) mecha.ConvertError!ContourAttrUnion {
+            if (res < 1) return error.ConversionFailed;
+            return ContourAttrUnion{ .n = res };
+        }
+    }.conv),
+    lineWidthWParserRaw.convert(struct {
+        fn conv(_: std.mem.Allocator, res: u16) mecha.ConvertError!ContourAttrUnion {
+            return ContourAttrUnion{ .width = res };
+        }
+    }.conv),
+    txtColorParserRaw.convert(struct {
+        fn conv(_: std.mem.Allocator, res: common.ColorName) mecha.ConvertError!ContourAttrUnion {
+            return ContourAttrUnion{ .color = res };
+        }
+    }.conv),
+    contourTxtParserRaw.convert(struct {
+        fn conv(_: std.mem.Allocator, res: ContourTxt) mecha.ConvertError!ContourAttrUnion {
+            return ContourAttrUnion{ .txt = res };
+        }
+    }.conv),
+});
+
+fn manyToContourLines(arena: std.mem.Allocator, fields: []ContourAttrUnion) mecha.ConvertError!ContourLines {
+    var res = ContourLines{};
+    for (fields) |field| switch (field) {
+        .n => |v| res.n = v,
+        .color => |v| res.color = v,
+        .width => |v| res.width = v,
+        .txt => |v| res.txt = v,
+    };
+    arena.free(fields);
+    return res;
+}
+
+const contourLinesBlockAttrsParser = mecha.many(contourAttrUnionParser, .{ .separator = attributeSeparatorParser, .min = 1 }).convert(manyToContourLines);
+
+const contourLinesContentParser = mecha.combine(.{ skipOpenRecBracket, common.skipWhitespace, contourLinesBlockAttrsParser, skipCloseRecBracket });
+
+const contourLinesBlockParserRaw = mecha.combine(.{
+    mecha.string("lines").discard(),
+    common.skipWhitespace,
+    mecha.ascii.char(':').discard(),
+    common.skipWhitespace,
+    contourLinesContentParser,
+});
+const contourLinesBlockUnionParser = contourLinesBlockParserRaw.convert(struct {
+    fn conv(_: std.mem.Allocator, res: ContourLines) mecha.ConvertError!StyleValueUnion {
+        return StyleValueUnion{ .attributes = Attributes{ .lines = res } };
+    }
+}.conv);
+
 //Style parser
 const styleValueUnionParser = mecha.oneOf(.{
     styleTypeUnionParser,
@@ -1934,6 +2083,7 @@ const styleValueUnionParser = mecha.oneOf(.{
     txtBlockUnionParser,
     legendBlockUnionParser,
     m2dModeBlockUnionParser,
+    contourLinesBlockUnionParser,
     attributesParserBracketedUnion,
 });
 // Between body fields either a comma or plain whitespace separates them, so
@@ -1975,6 +2125,33 @@ fn mergeLegendTxt(dst: *?LegendTxt, src: ?LegendTxt) void {
     }
 }
 
+fn mergeContourTxt(dst: *?ContourTxt, src: ?ContourTxt) void {
+    if (src) |s| {
+        if (dst.*) |*d| {
+            if (s.enabled) |v| d.enabled = v;
+            if (s.color) |v| d.color = v;
+            if (s.size) |v| d.size = v;
+            if (s.opacity) |v| d.opacity = v;
+            if (s.font) |v| d.font = v;
+        } else {
+            dst.* = s;
+        }
+    }
+}
+
+fn mergeContourLines(dst: *?ContourLines, src: ?ContourLines) void {
+    if (src) |s| {
+        if (dst.*) |*d| {
+            if (s.n) |v| d.n = v;
+            if (s.color) |v| d.color = v;
+            if (s.width) |v| d.width = v;
+            mergeContourTxt(&d.txt, s.txt);
+        } else {
+            dst.* = s;
+        }
+    }
+}
+
 fn mergeAttributes(dst: *Attributes, src: Attributes) void {
     if (src.lineWidth) |v| dst.lineWidth = v;
     if (src.lineColor) |v| dst.lineColor = v;
@@ -1996,6 +2173,7 @@ fn mergeAttributes(dst: *Attributes, src: Attributes) void {
     if (src.txtOpacity) |v| dst.txtOpacity = v;
     if (src.spacing) |v| dst.spacing = v;
     if (src.mode) |v| dst.mode = v;
+    mergeContourLines(&dst.lines, src.lines);
     if (src.txtFont) |v| dst.txtFont = v;
     if (src.legend) |sl| {
         if (!sl.enabled) {
@@ -2837,6 +3015,51 @@ fn legendTxtBlock(allocator: std.mem.Allocator, txt: ?LegendTxt, full: bool, def
     return std.fmt.allocPrint(allocator, "txt:[{s}]", .{inner});
 }
 
+fn serializeContourTxt(allocator: std.mem.Allocator, txt: ?ContourTxt, full: bool) ![]const u8 {
+    if (txt == null or txt.?.enabled == false) return allocator.dupe(u8, "txt:none");
+    const t = txt.?;
+    const color = t.color orelse .black;
+    const size = t.size orelse 16;
+    const opacity = t.opacity orelse 100;
+    const font = t.font orelse "default";
+    var fields: std.ArrayList([]const u8) = .empty;
+    defer {
+        for (fields.items) |f| allocator.free(f);
+        fields.deinit(allocator);
+    }
+    if (full or t.color != null) try fields.append(allocator, try std.fmt.allocPrint(allocator, "c:{s}", .{@tagName(color)}));
+    if (full or t.size != null) try fields.append(allocator, try std.fmt.allocPrint(allocator, "s:{}", .{size}));
+    if (full or t.opacity != null) try fields.append(allocator, try std.fmt.allocPrint(allocator, "o:{}", .{opacity}));
+    if (full or t.font != null) try fields.append(allocator, try std.fmt.allocPrint(allocator, "f:{s}", .{font}));
+    if (fields.items.len == 0) try fields.append(allocator, try allocator.dupe(u8, "c:black"));
+    const inner = try std.mem.join(allocator, ", ", fields.items);
+    defer allocator.free(inner);
+    return std.fmt.allocPrint(allocator, "txt:[{s}]", .{inner});
+}
+
+fn serializeContourLines(allocator: std.mem.Allocator, lines: ?ContourLines, full: bool, contour_mode: bool) ![]const u8 {
+    if (lines == null) {
+        if (full and contour_mode) return allocator.dupe(u8, ", lines:[n:5, c:black, w:1, txt:none]");
+        return allocator.dupe(u8, "");
+    }
+    const l = lines.?;
+    var fields: std.ArrayList([]const u8) = .empty;
+    defer {
+        for (fields.items) |f| allocator.free(f);
+        fields.deinit(allocator);
+    }
+    if (full or l.n != null) try fields.append(allocator, try std.fmt.allocPrint(allocator, "n:{}", .{l.n orelse 5}));
+    if (full or l.color != null) try fields.append(allocator, try std.fmt.allocPrint(allocator, "c:{s}", .{@tagName(l.color orelse .black)}));
+    if (full or l.width != null) try fields.append(allocator, try std.fmt.allocPrint(allocator, "w:{}", .{l.width orelse 1}));
+    const txt_part = try serializeContourTxt(allocator, l.txt, full);
+    defer allocator.free(txt_part);
+    if (full or l.txt != null) try fields.append(allocator, try allocator.dupe(u8, txt_part));
+    if (fields.items.len == 0) try fields.append(allocator, try allocator.dupe(u8, "n:5"));
+    const inner = try std.mem.join(allocator, ", ", fields.items);
+    defer allocator.free(inner);
+    return std.fmt.allocPrint(allocator, ", lines:[{s}]", .{inner});
+}
+
 fn serializeLegend(allocator: std.mem.Allocator, legend: ?LegendStyle, full: bool) ![]const u8 {
     const l = legend orelse LegendStyle{};
     if (!l.enabled) return if (full) allocator.dupe(u8, ", legend:none") else allocator.dupe(u8, "");
@@ -2936,7 +3159,9 @@ pub fn serializeStyle(allocator: std.mem.Allocator, style: Style) ![]const u8 {
         const legend_part = try serializeLegend(allocator, attrs.legend orelse base.legend, true);
         defer allocator.free(legend_part);
         const mode = attrs.mode orelse base.mode.?;
-        try parts.append(allocator, try std.fmt.allocPrint(allocator, " [mode:{s}, line:[{s}:{}, c: {s}, o: {}, e:{s}, j: {s}, d:{s}], fill:[c: {s}, n: {}]{s}{s}]}}", .{
+        const lines_part = try serializeContourLines(allocator, attrs.lines, true, mode == .contour);
+        defer allocator.free(lines_part);
+        try parts.append(allocator, try std.fmt.allocPrint(allocator, " [mode:{s}, line:[{s}:{}, c: {s}, o: {}, e:{s}, j: {s}, d:{s}], fill:[c: {s}, n: {}]{s}{s}{s}]}}", .{
             @tagName(mode),
             m2dLineWidthTag(l.reference),
             l.value,
@@ -2948,6 +3173,7 @@ pub fn serializeStyle(allocator: std.mem.Allocator, style: Style) ![]const u8 {
             @tagName(fc.value),
             fn_.value,
             txt_part,
+            lines_part,
             legend_part,
         }));
         return try std.mem.join(allocator, "", parts.items);
@@ -3166,6 +3392,9 @@ pub fn serializeStyleMinimal(allocator: std.mem.Allocator, name: []const u8, sty
             if (txt_fields.items.len == 0) try txt_fields.append(allocator, try allocator.dupe(u8, "c:black"));
             try body.append(allocator, try std.fmt.allocPrint(allocator, "txt:[{s}]", .{try std.mem.join(allocator, ", ", txt_fields.items)}));
         }
+        const lines_part = try serializeContourLines(allocator, attrs.lines, false, false);
+        defer allocator.free(lines_part);
+        if (lines_part.len > 0) try body.append(allocator, try std.fmt.allocPrint(allocator, "lines:[{s}]", .{lines_part[9 .. lines_part.len - 1]}));
         const legend_part = try serializeLegend(allocator, attrs.legend, false);
         defer allocator.free(legend_part);
         if (legend_part.len > 0) try body.append(allocator, try std.fmt.allocPrint(allocator, "legend:[{s}]", .{legend_part[10 .. legend_part.len - 1]}));
@@ -3400,6 +3629,10 @@ test "serializeStyleMinimal saves a style that reads back the same" {
         "e0:{m2d legend:[border:[spacing:20]]}",
         "e0:{m2d mode:contour}",
         "e0:{m2d mode:grid, fill:[c:red, n:3]}",
+        "e0:{m2d mode:contour, lines:[n:8, c:red, w:2]}",
+        "e0:{m2d mode:contour, lines:[n:3, txt:[c:black, s:12, o:80]]}",
+        "e0:{m2d mode:contour, lines:[n:3, txt:none]}",
+        "e0:{m2d lines:[n:4]}",
     };
 
     for (cases) |case| {
@@ -3500,6 +3733,49 @@ test "m2d mode attribute" {
 
     const invalid = try stylesParser.parse(a, "e0:{m2d mode:bogus}");
     try testing.expect(invalid.value == .err or invalid.index != "e0:{m2d mode:bogus}".len);
+}
+
+test "m2d contour lines block" {
+    var arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+
+    // No `lines` block by default, and contour debug shows the defaults.
+    const default_resolved = try resolveStyles(a, (try stylesParser.parse(a, "e0:{m2d}")).value.ok);
+    try testing.expect(default_resolved[0].styleValue.attributes.?.lines == null);
+    const contour_only = try resolveStyles(a, (try stylesParser.parse(a, "e0:{m2d mode:contour}")).value.ok);
+    try testing.expect(contour_only[0].styleValue.attributes.?.lines == null);
+    const contour_debug = try serializeStyle(a, contour_only[0]);
+    try testing.expect(std.mem.indexOf(u8, contour_debug, "lines:[n:5, c:black, w:1, txt:none]") != null);
+    const grid_debug = try serializeStyle(a, default_resolved[0]);
+    try testing.expect(std.mem.indexOf(u8, grid_debug, "lines:[") == null);
+
+    const parsed = try stylesParser.parse(a, "e0:{m2d mode:contour, lines:[n:8, c:red, w:2, txt:[c:black, s:12, o:80]]}");
+    try testing.expect(parsed.value == .ok);
+    const resolved = try resolveStyles(a, parsed.value.ok);
+    const lines = resolved[0].styleValue.attributes.?.lines.?;
+    try testing.expectEqual(@as(u8, 8), lines.n.?);
+    try testing.expectEqual(common.ColorName.red, lines.color.?);
+    try testing.expectEqual(@as(u16, 2), lines.width.?);
+    try testing.expectEqual(common.ColorName.black, lines.txt.?.color.?);
+    try testing.expectEqual(@as(u16, 12), lines.txt.?.size.?);
+    try testing.expectEqual(@as(u8, 80), lines.txt.?.opacity.?);
+    const debug_text = try serializeStyle(a, resolved[0]);
+    try testing.expect(std.mem.indexOf(u8, debug_text, "lines:[n:8, c:red, w:2,") != null);
+    try testing.expectEqualStrings("e0:{m2d mode:contour, lines:[n:8, c:red, w:2, txt:[c:black, s:12, o:80]]}", try serializeStyleMinimal(a, "e0", resolved[0]));
+
+    // txt:none and n:0 validation.
+    const no_txt = try resolveStyles(a, (try stylesParser.parse(a, "e0:{m2d mode:contour, lines:[n:3, txt:none]}")).value.ok);
+    try testing.expectEqual(false, no_txt[0].styleValue.attributes.?.lines.?.txt.?.enabled.?);
+    const zero_n = try stylesParser.parse(a, "e0:{m2d mode:contour, lines:[n:0]}");
+    try testing.expect(zero_n.value == .err or zero_n.index != "e0:{m2d mode:contour, lines:[n:0]}".len);
+
+    // Inheritance merges lines field by field.
+    const inherited = try resolveStyles(a, (try stylesParser.parse(a, "e0:{m2d mode:contour, lines:[n:8, c:red]}, e1: e0 {lines:[w:3]}")).value.ok);
+    const merged = inherited[1].styleValue.attributes.?.lines.?;
+    try testing.expectEqual(@as(u8, 8), merged.n.?);
+    try testing.expectEqual(common.ColorName.red, merged.color.?);
+    try testing.expectEqual(@as(u16, 3), merged.width.?);
 }
 
 test "serializeStyleMinimal folds an inherited base into the saved line" {
