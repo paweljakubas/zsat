@@ -2726,3 +2726,7 @@ test "formatLegendValue formats integers and trimmed decimals" {
         try testing.expectEqualStrings(c.expected, s);
     }
 }
+
+test {
+    _ = @import("contour.zig");
+}
