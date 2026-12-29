@@ -2129,7 +2129,7 @@ test "zsat draw m2d implicit datum and debug" {
 
     try testing.expectEqual(@as(u8, 0), result.code);
     try testing.expect(std.mem.containsAtLeast(u8, result.stdout, 1, "2 2 $ 0 1 2 3"));
-    try testing.expect(std.mem.containsAtLeast(u8, result.stdout, 1, "e0:{m2d xy fixed last [line:[s:0, c: black, o: 100, e:none, j: none, d:none], fill:[c: black, n: 2], txt:none, legend:none]}"));
+    try testing.expect(std.mem.containsAtLeast(u8, result.stdout, 1, "e0:{m2d xy fixed last [mode:grid, line:[s:0, c: black, o: 100, e:none, j: none, d:none], fill:[c: black, n: 2], txt:none, legend:none]}"));
 }
 
 test "zsat draw m2d explicit style bypasses outputs" {
@@ -2142,7 +2142,7 @@ test "zsat draw m2d explicit style bypasses outputs" {
     defer result.deinit();
 
     try testing.expectEqual(@as(u8, 0), result.code);
-    try testing.expect(std.mem.containsAtLeast(u8, result.stdout, 1, "e0:{m2d xy fixed last [line:[s:0, c: black, o: 100, e:none, j: none, d:none], fill:[c: red, n: 3], txt:none, legend:none]}"));
+    try testing.expect(std.mem.containsAtLeast(u8, result.stdout, 1, "e0:{m2d xy fixed last [mode:grid, line:[s:0, c: black, o: 100, e:none, j: none, d:none], fill:[c: red, n: 3], txt:none, legend:none]}"));
     try testing.expect(std.mem.containsAtLeast(u8, result.stdout, 1, "(sh [[1,-1]])"));
 }
 

@@ -200,6 +200,13 @@ pub const LegendOrientation = enum {
     down,
 };
 
+/// How a matrix2d object is drawn: `grid` shades the cells (the default),
+/// `contour` draws contour lines through the cell values instead.
+pub const M2dMode = enum {
+    grid,
+    contour,
+};
+
 pub const LegendLine = struct {
     lineWidth: ?LineWidthType = null,
     lineColor: ?LineColorType = null,
@@ -256,6 +263,7 @@ pub const Attributes = struct {
     txtFont: ?[]const u8 = null,
     // legend border only: gap in pixels between the frame and its contents.
     spacing: ?u16 = null,
+    mode: ?M2dMode = null,
     legend: ?LegendStyle = null,
 };
 
@@ -287,7 +295,7 @@ fn attributesEmpty(a: Attributes) bool {
         a.fillColor == null and a.fillOpacity == null and a.fillNum == null and
         a.pointColor == null and a.pointOpacity == null and a.pointEnabled == null and
         a.txtEnabled == null and a.txtColor == null and a.txtSize == null and
-        a.txtOpacity == null and a.txtFont == null and a.spacing == null and a.legend == null;
+        a.txtOpacity == null and a.txtFont == null and a.spacing == null and a.mode == null and a.legend == null;
 }
 
 const AttributesUnion = union(enum) {
@@ -1889,6 +1897,31 @@ fn toLegendBlockUnion(_: std.mem.Allocator, res: legendBlockParserRawP.T) mecha.
 }
 const legendBlockUnionParser = legendBlockParserRaw.convert(toLegendBlockUnion);
 
+const m2dModeValueParser = mecha.oneOf(.{
+    mecha.string("grid").convert(struct {
+        fn conv(_: std.mem.Allocator, _: []const u8) mecha.ConvertError!M2dMode {
+            return .grid;
+        }
+    }.conv),
+    mecha.string("contour").convert(struct {
+        fn conv(_: std.mem.Allocator, _: []const u8) mecha.ConvertError!M2dMode {
+            return .contour;
+        }
+    }.conv),
+});
+const m2dModeBlockParserRaw = mecha.combine(.{
+    mecha.string("mode").discard(),
+    common.skipWhitespace,
+    mecha.ascii.char(':').discard(),
+    common.skipWhitespace,
+    m2dModeValueParser,
+});
+const m2dModeBlockUnionParser = m2dModeBlockParserRaw.convert(struct {
+    fn conv(_: std.mem.Allocator, res: M2dMode) mecha.ConvertError!StyleValueUnion {
+        return StyleValueUnion{ .attributes = Attributes{ .mode = res } };
+    }
+}.conv);
+
 //Style parser
 const styleValueUnionParser = mecha.oneOf(.{
     styleTypeUnionParser,
@@ -1900,6 +1933,7 @@ const styleValueUnionParser = mecha.oneOf(.{
     pointBlockUnionParser,
     txtBlockUnionParser,
     legendBlockUnionParser,
+    m2dModeBlockUnionParser,
     attributesParserBracketedUnion,
 });
 // Between body fields either a comma or plain whitespace separates them, so
@@ -1961,6 +1995,7 @@ fn mergeAttributes(dst: *Attributes, src: Attributes) void {
     if (src.txtSize) |v| dst.txtSize = v;
     if (src.txtOpacity) |v| dst.txtOpacity = v;
     if (src.spacing) |v| dst.spacing = v;
+    if (src.mode) |v| dst.mode = v;
     if (src.txtFont) |v| dst.txtFont = v;
     if (src.legend) |sl| {
         if (!sl.enabled) {
@@ -2438,6 +2473,7 @@ pub const m2dDefaultStyleValue = blk: {
     sv.attributes.?.txtOpacity = 100;
     sv.attributes.?.txtFont = null;
     sv.attributes.?.legend = LegendStyle{ .enabled = false };
+    sv.attributes.?.mode = .grid;
     break :blk sv;
 };
 
@@ -2899,7 +2935,9 @@ pub fn serializeStyle(allocator: std.mem.Allocator, style: Style) ![]const u8 {
         defer allocator.free(txt_part);
         const legend_part = try serializeLegend(allocator, attrs.legend orelse base.legend, true);
         defer allocator.free(legend_part);
-        try parts.append(allocator, try std.fmt.allocPrint(allocator, " [line:[{s}:{}, c: {s}, o: {}, e:{s}, j: {s}, d:{s}], fill:[c: {s}, n: {}]{s}{s}]}}", .{
+        const mode = attrs.mode orelse base.mode.?;
+        try parts.append(allocator, try std.fmt.allocPrint(allocator, " [mode:{s}, line:[{s}:{}, c: {s}, o: {}, e:{s}, j: {s}, d:{s}], fill:[c: {s}, n: {}]{s}{s}]}}", .{
+            @tagName(mode),
             m2dLineWidthTag(l.reference),
             l.value,
             @tagName(lc.value),
@@ -3073,6 +3111,9 @@ pub fn serializeStyleMinimal(allocator: std.mem.Allocator, name: []const u8, sty
 
     if (style_type == .m2d) {
         const m2d_attrs = m2dDefaultStyleValue.attributes.?;
+        if (attrs.mode) |m| {
+            if (m != .grid) try body.append(allocator, try std.fmt.allocPrint(allocator, "mode:{s}", .{@tagName(m)}));
+        }
         var line_fields: std.ArrayList([]const u8) = .empty;
         defer line_fields.deinit(allocator);
         const width = attrs.lineWidth orelse m2d_attrs.lineWidth.?;
@@ -3276,7 +3317,7 @@ test "m2d style defaults and serialization" {
     try testing.expectEqual(@as(u8, 2), resolved.styleValue.attributes.?.fillNum.?.value);
     try testing.expectEqual(@as(u16, 0), resolved.styleValue.attributes.?.lineWidth.?.value);
     const debug_text = try serializeStyle(a, resolved);
-    try testing.expectEqualStrings("e0:{m2d xy fixed last [line:[s:0, c: black, o: 100, e:none, j: none, d:none], fill:[c: black, n: 2], txt:none, legend:none]}", debug_text);
+    try testing.expectEqualStrings("e0:{m2d xy fixed last [mode:grid, line:[s:0, c: black, o: 100, e:none, j: none, d:none], fill:[c: black, n: 2], txt:none, legend:none]}", debug_text);
     const saved = try serializeStyleMinimal(a, "e0", resolved);
     try testing.expectEqualStrings("e0:{m2d}", saved);
 
@@ -3295,7 +3336,7 @@ test "m2d style defaults and serialization" {
     try testing.expectEqual(@as(u16, 12), resolved_txt.styleValue.attributes.?.txtSize.?);
     try testing.expectEqual(@as(u8, 80), resolved_txt.styleValue.attributes.?.txtOpacity.?);
     try testing.expectEqualStrings("e0:{m2d txt:[c:white, s:12, o:80]}", try serializeStyleMinimal(a, "e0", resolved_txt));
-    try testing.expectEqualStrings("e0:{m2d xy fixed last [line:[s:0, c: black, o: 100, e:none, j: none, d:none], fill:[c: black, n: 2], txt:[c: white, s: 12, f: default, o: 80], legend:none]}", try serializeStyle(a, resolved_txt));
+    try testing.expectEqualStrings("e0:{m2d xy fixed last [mode:grid, line:[s:0, c: black, o: 100, e:none, j: none, d:none], fill:[c: black, n: 2], txt:[c: white, s: 12, f: default, o: 80], legend:none]}", try serializeStyle(a, resolved_txt));
 }
 
 test "serializeStyleMinimal saves a style that reads back the same" {
@@ -3357,6 +3398,8 @@ test "serializeStyleMinimal saves a style that reads back the same" {
         "e0:{m2d legend:[o:up, txt:[o:down], border:[w:12]]}",
         "e0:{m2d legend:[o:right, border:[s:15, w:1, c:grey]]}",
         "e0:{m2d legend:[border:[spacing:20]]}",
+        "e0:{m2d mode:contour}",
+        "e0:{m2d mode:grid, fill:[c:red, n:3]}",
     };
 
     for (cases) |case| {
@@ -3434,6 +3477,29 @@ test "m2d legend border spacing" {
     try testing.expectEqual(LineWidthType{ .reference = .output, .value = 2 }, line_legend.line.?.lineWidth.?);
     try testing.expect(line_legend.line.?.spacing == null);
     try testing.expectEqual(@as(u16, 15), line_legend.border.?.spacing.?);
+}
+
+test "m2d mode attribute" {
+    var arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+
+    // Default is grid, also when written explicitly.
+    const default_resolved = try resolveStyles(a, (try stylesParser.parse(a, "e0:{m2d}")).value.ok);
+    try testing.expectEqual(M2dMode.grid, default_resolved[0].styleValue.attributes.?.mode.?);
+    const grid_resolved = try resolveStyles(a, (try stylesParser.parse(a, "e0:{m2d mode:grid}")).value.ok);
+    try testing.expectEqual(M2dMode.grid, grid_resolved[0].styleValue.attributes.?.mode.?);
+
+    const contour_parsed = try stylesParser.parse(a, "e0:{m2d mode:contour}");
+    try testing.expect(contour_parsed.value == .ok);
+    const contour_resolved = try resolveStyles(a, contour_parsed.value.ok);
+    try testing.expectEqual(M2dMode.contour, contour_resolved[0].styleValue.attributes.?.mode.?);
+    const debug_text = try serializeStyle(a, contour_resolved[0]);
+    try testing.expect(std.mem.indexOf(u8, debug_text, "mode:contour") != null);
+    try testing.expectEqualStrings("e0:{m2d mode:contour}", try serializeStyleMinimal(a, "e0", contour_resolved[0]));
+
+    const invalid = try stylesParser.parse(a, "e0:{m2d mode:bogus}");
+    try testing.expect(invalid.value == .err or invalid.index != "e0:{m2d mode:bogus}".len);
 }
 
 test "serializeStyleMinimal folds an inherited base into the saved line" {
