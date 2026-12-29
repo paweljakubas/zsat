@@ -42,6 +42,23 @@ fn pngRegionHasRedInk(png: []const u8, x0: u32, y0: u32, x1: u32, y1: u32) !bool
     return false;
 }
 
+fn pngRegionHasDarkInk(png: []const u8, x0: u32, y0: u32, x1: u32, y1: u32) !bool {
+    var img = try zigimg.Image.fromMemory(testing.allocator, png);
+    defer img.deinit(testing.allocator);
+    if (img.pixelFormat() != .rgba32) try img.convert(testing.allocator, .rgba32);
+    var y = y0;
+    while (y < y1 and y < img.height) : (y += 1) {
+        var x = x0;
+        while (x < x1 and x < img.width) : (x += 1) {
+            const px = img.pixels.rgba32[y * img.width + x];
+            // 1px strokes at integer coordinates anti-alias to 50% coverage,
+            // so a black line can show up as (128,128,128) rather than black.
+            if (px.r < 200 and px.g < 200 and px.b < 200) return true;
+        }
+    }
+    return false;
+}
+
 fn pngIsFrameGrey(px: zigimg.color.Rgba32) bool {
     const r: i32 = px.r;
     const g: i32 = px.g;
@@ -2621,6 +2638,93 @@ test "zsat draw m2d legend keeps matrix plot size constant" {
             try testing.expectEqual(p800_base.at(px, py), p800_leg.at(px, py));
         }
     }
+}
+
+test "zsat draw m2d contour ramp and levels" {
+    const filenames = [_][]const u8{ "m2d_contour_ramp.png", "m2d_contour_levels.png", "m2d_contour_flat.png", "m2d_contour_default.png", "m2d_contour_legend.png" };
+    defer for (filenames) |f| std.Io.Dir.cwd().deleteFile(std.testing.io, f) catch {};
+
+    var ramp = try cmdtest.run(std.testing.io, .{
+        .argv = &[_][]const u8{ zsat_path, "draw", "--out", filenames[0], "-s", "e0:{m2d mode:contour, lines:[n:1, c:red, w:2]}" },
+        .stdin = "2 2 $ 0 1 0 1",
+    });
+    defer ramp.deinit();
+    try testing.expectEqual(@as(u8, 0), ramp.code);
+
+    var multi = try cmdtest.run(std.testing.io, .{
+        .argv = &[_][]const u8{ zsat_path, "draw", "--out", filenames[1], "-s", "e0:{m2d mode:contour, lines:[n:3, c:red, w:2]}" },
+        .stdin = "2 2 $ 0 2 0 2",
+    });
+    defer multi.deinit();
+    try testing.expectEqual(@as(u8, 0), multi.code);
+
+    var flat = try cmdtest.run(std.testing.io, .{
+        .argv = &[_][]const u8{ zsat_path, "draw", "--out", filenames[2], "-s", "e0:{m2d mode:contour, lines:[n:3, c:red]}" },
+        .stdin = "2 2 $ 3 3 3 3",
+    });
+    defer flat.deinit();
+    try testing.expectEqual(@as(u8, 0), flat.code);
+
+    var defaults = try cmdtest.run(std.testing.io, .{
+        .argv = &[_][]const u8{ zsat_path, "draw", "--out", filenames[3], "-s", "e0:{m2d mode:contour}" },
+        .stdin = "2 2 $ 0 1 0 1",
+    });
+    defer defaults.deinit();
+    try testing.expectEqual(@as(u8, 0), defaults.code);
+
+    var with_legend = try cmdtest.run(std.testing.io, .{
+        .argv = &[_][]const u8{ zsat_path, "draw", "--out", filenames[4], "-s", "e0:{m2d mode:contour, lines:[n:1, c:red, w:2], legend:[txt:[c:black, s:12], border:[w:1, c:grey]]}" },
+        .stdin = "2 2 $ 0 1 0 1",
+    });
+    defer with_legend.deinit();
+    try testing.expectEqual(@as(u8, 0), with_legend.code);
+
+    var ramp_png = try loadPngFile(filenames[0]);
+    defer ramp_png.deinit();
+    var multi_png = try loadPngFile(filenames[1]);
+    defer multi_png.deinit();
+    var flat_png = try loadPngFile(filenames[2]);
+    defer flat_png.deinit();
+    var default_png = try loadPngFile(filenames[3]);
+    defer default_png.deinit();
+    var legend_png = try loadPngFile(filenames[4]);
+    defer legend_png.deinit();
+    const white = zigimg.color.Rgba32{ .r = 255, .g = 255, .b = 255, .a = 255 };
+
+    // One level of a horizontal ramp is a vertical line x = 1 in data space,
+    // i.e. px = 20 + 280 = 300, spanning py 160..440 on the 600x600 pane.
+    try testing.expect(try pngRegionHasRedInk(ramp_png.raw, 298, 160, 303, 441));
+    try testing.expect(!try pngRegionHasRedInk(ramp_png.raw, 20, 20, 290, 580));
+    try testing.expect(!try pngRegionHasRedInk(ramp_png.raw, 310, 20, 580, 580));
+    try testing.expect(!try pngRegionHasRedInk(ramp_png.raw, 298, 20, 303, 150));
+    try testing.expect(!try pngRegionHasRedInk(ramp_png.raw, 298, 450, 303, 580));
+    try testing.expectEqual(white, ramp_png.at(100, 300));
+
+    // Three levels at values 0.5, 1.0, 1.5 give vertical lines at px 230,
+    // 300, 370; nothing at the sample extremes (levels exclude min/max).
+    try testing.expect(try pngRegionHasRedInk(multi_png.raw, 228, 200, 232, 400));
+    try testing.expect(try pngRegionHasRedInk(multi_png.raw, 298, 200, 302, 400));
+    try testing.expect(try pngRegionHasRedInk(multi_png.raw, 368, 200, 372, 400));
+    try testing.expect(!try pngRegionHasRedInk(multi_png.raw, 158, 200, 162, 400));
+    try testing.expect(!try pngRegionHasRedInk(multi_png.raw, 438, 200, 442, 400));
+
+    // A constant field has no contour lines at all.
+    try testing.expect(!try pngRegionHasRedInk(flat_png.raw, 0, 0, 600, 600));
+    try testing.expectEqual(white, flat_png.at(300, 300));
+
+    // Default `lines` (n:5, black, w:1) draws five vertical lines.
+    try testing.expect(try pngRegionHasDarkInk(default_png.raw, 205, 200, 209, 400));
+    try testing.expect(try pngRegionHasDarkInk(default_png.raw, 251, 200, 255, 400));
+    try testing.expect(try pngRegionHasDarkInk(default_png.raw, 298, 200, 302, 400));
+    try testing.expect(try pngRegionHasDarkInk(default_png.raw, 345, 200, 349, 400));
+    try testing.expect(try pngRegionHasDarkInk(default_png.raw, 391, 200, 395, 400));
+    try testing.expectEqual(white, default_png.at(100, 300));
+
+    // The grid bucket legend is suppressed in contour mode (canvas stays
+    // 600x600 instead of growing), while the contour itself still renders.
+    try testing.expectEqual(@as(usize, 600), legend_png.img.width);
+    try testing.expectEqual(@as(usize, 600), legend_png.img.height);
+    try testing.expect(try pngRegionHasRedInk(legend_png.raw, 298, 160, 302, 441));
 }
 
 test "zsat draw with poly2d style" {

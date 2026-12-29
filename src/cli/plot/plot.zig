@@ -6,6 +6,7 @@ const pt2d = @import("pt2d");
 const polygon2d = @import("polygon2d");
 const text_metrics = @import("text_metrics.zig");
 const colors = @import("colors");
+const contour = @import("contour.zig");
 const colorNameToRGB = colors.colorNameToRGB;
 
 const Vector = inputs.Vector;
@@ -648,6 +649,13 @@ fn drawMatrix2d(context: *z2d.Context, io: std.Io, metrics: *text_metrics.Cache,
     if (m.dim_row == 0 or m.dim_col == 0 or m.values.len != @as(usize, m.dim_row) * @as(usize, m.dim_col)) return;
     const range = colors.matrixMinMax(m.values) orelse return;
 
+    if (sv.attributes) |attrs| {
+        if ((attrs.mode orelse .grid) == .contour) {
+            try drawMatrix2dContour(context, attrs, m, range, origin_x, origin_y, x_scale, y_scale, pixel_scale);
+            return;
+        }
+    }
+
     var rgb: colors.Rgb = .{ .r = 0, .g = 0, .b = 0 };
     var fill_num: u8 = 2;
     if (sv.attributes) |attrs| {
@@ -728,6 +736,38 @@ fn drawMatrix2d(context: *z2d.Context, io: std.Io, metrics: *text_metrics.Cache,
             const ink = metrics.get(io, active_font, font_size, val_str, est_ink);
             context.showText(val_str, cx - ink.midX(), cy - ink.midY()) catch {};
         }
+    }
+}
+
+/// Draws the m2d matrix as contour lines (mode:contour) instead of shaded
+/// cells. `lines` selects the level count, color, and pixel width; levels
+/// and segments come from the contour module in matrix data coordinates,
+/// which share the grid's data-to-device transform.
+fn drawMatrix2dContour(context: *z2d.Context, attrs: anytype, m: anytype, range: anytype, origin_x: f64, origin_y: f64, x_scale: f64, y_scale: f64, pixel_scale: f64) !void {
+    const lines = attrs.lines;
+    const n: usize = if (lines) |l| l.n orelse contour.default_level_count else contour.default_level_count;
+    const rgb = if (lines) |l| colorNameToRGB(l.color orelse .black) else colors.Rgb{ .r = 0, .g = 0, .b = 0 };
+    const width = @as(f64, @floatFromInt(if (lines) |l| l.width orelse 1 else 1)) * pixel_scale;
+    const levels = try contour.levels(std.heap.page_allocator, range.min, range.max, n);
+    defer std.heap.page_allocator.free(levels);
+    if (levels.len == 0) return;
+
+    context.setSourceToPixel(.{ .rgba = .{ .r = rgb.r, .g = rgb.g, .b = rgb.b, .a = 255 } });
+    context.setLineWidth(width);
+    context.setLineCapMode(.butt);
+    context.setLineJoinMode(.miter);
+    context.setDashes(&.{});
+    context.setDashOffset(0);
+    for (levels) |level| {
+        const segments = try contour.segmentsForLevel(std.heap.page_allocator, m.values, @as(usize, m.dim_row), @as(usize, m.dim_col), level);
+        defer std.heap.page_allocator.free(segments);
+        if (segments.len == 0) continue;
+        context.resetPath();
+        for (segments) |s| {
+            try context.moveTo(origin_x + s.a.x * x_scale, origin_y - s.a.y * y_scale);
+            try context.lineTo(origin_x + s.b.x * x_scale, origin_y - s.b.y * y_scale);
+        }
+        try context.stroke();
     }
 }
 
@@ -916,6 +956,11 @@ fn buildLegendPlan(context: *z2d.Context, io: std.Io, metrics: *text_metrics.Cac
 
         const style_idx = styleIndexForRow(parsed_data.datum.mappings, row_idx);
         const attrs = if (style_idx < parsed_data.styles.len) parsed_data.styles[style_idx].styleValue.attributes else null;
+        // The bucket-shade legend belongs to grid mode and is meaningless
+        // for contour lines.
+        if (attrs) |a| {
+            if ((a.mode orelse .grid) == .contour) continue;
+        }
         var rgb: colors.Rgb = .{ .r = 0, .g = 0, .b = 0 };
         var fill_num: u8 = 2;
         if (attrs) |a| {
