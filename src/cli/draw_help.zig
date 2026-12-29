@@ -787,8 +787,8 @@ pub const m2d_help =
     \\  Entries fill the matrix row by row, from top to bottom.
     \\
     \\The surface of m x n pixels is divided into dimRow by dimCol rectangles,
-    \\each m/dimRow by n/dimCol pixels, with an optional border line (off by default)
-    \\and optional cell value text (off by default).
+    \\each m/dimRow by n/dimCol pixels, with an optional border line (off by default),
+    \\optional cell value text (off by default), and an optional legend.
     \\
     \\SHADES:
     \\  The minimum and maximum values split the range into `fillNum` equal
@@ -804,19 +804,43 @@ pub const m2d_help =
 
 /// Help text for `zsat draw m2d style --help`
 pub const m2d_style_help =
-    \\Matrix2d style: `eN:{m2d [line:[l:L, c:COLOR, o:OPACITY, e:CAP, j:JOIN, d:DASH], fill:[c:COLOR, n:SHADE-COUNT], txt:[c:COLOR, s:SIZE, o:OPACITY, f:FONT]]}`
+    \\Matrix2d style: `eN:{m2d [line:[s:L, c:COLOR, o:OPACITY, e:CAP, j:JOIN, d:DASH], fill:[c:COLOR, n:SHADE-COUNT], txt:[c:COLOR, s:SIZE, o:OPACITY, f:FONT], legend:[dx:N, dy:N, n:N, o:DIR, min:V, max:V, txt:[...], line:[...], border:[...]]]}`
     \\
     \\  fill:[c:COLOR, n:N] -- fill color (default black) and number of
     \\                         buckets (default 2, minimum 2)
     \\  line:[...]          -- border line around every cell, with the same
-    \\                         attributes as poly2d `line` (`lO:1` for 1 pixel)
+    \\                         attributes as poly2d `line`, plus s:N (or
+    \\                         size:N) for thickness in pixels
     \\  line:none           -- no cell border (default)
     \\  txt:[...]           -- print each cell's value in the cell center,
     \\                         with the same attributes as `txt` (defaults:
     \\                         color black, size 16, opacity 100, font default)
     \\  txt:none            -- no cell value text (default)
+    \\  legend:[...]        -- color boxes showing bucket shades, drawn outside
+    \\                         the matrix plot (matrix keeps pane size).
+    \\                         dx/dy box size (default 20x16), n box count
+    \\                         (default fill n), o orientation left|right|up|down
+    \\                         (default right). min/max label the end boxes
+    \\                         (default matrix range). line:[s:N, ...] outlines
+    \\                         each box (s thickness in pixels, default matrix
+    \\                         line). border:[w:N, ...] frames the whole legend
+    \\                         (boxes and labels; w or width thickness in pixels,
+    \\                         default 1 when border is given; w:0 or
+    \\                         border:none turns it off).
+    \\  legend txt          -- txt:[c:COLOR, s:SIZE, f:FONT, o:LOC, opacity:N]
+    \\                         prints bucket values inside the legend border
+    \\                         frame when enabled, also when matrix txt is on.
+    \\                         When every bucket holds at most one distinct
+    \\                         matrix value, one value is printed in the middle
+    \\                         of each bucket (n values from min to max).
+    \\                         Otherwise the n+1 bucket boundaries are labeled
+    \\                         (min at bottom/left, max at top/right).
+    \\                         o sets label side relative to the boxes:
+    \\                         left|right for a left|right legend, up|down for
+    \\                         an up|down legend (default: outer side).
+    \\  legend:none         -- no legend (default)
     \\
-    \\Defaults: fill color black, 2 shades, no cell border, txt:none.
+    \\Defaults: fill color black, 2 shades, no cell border, txt:none, legend:none.
 ;
 
 /// Help text for `zsat draw objects --help`

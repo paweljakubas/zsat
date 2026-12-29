@@ -1050,10 +1050,23 @@ echo '3 4 $ 0 2 5 9 1 4 8 11 3 6 7 10' | zsat draw -s 'e0:{m2d fill:[c:steelblue
 
 The fill color `c` defaults to `black` and the shade count `n` defaults to `2` (minimum `2`). The values are split into `n` equal-width buckets between the minimum and maximum: the lowest bucket is transparent, the highest gets the full fill color, and intermediate buckets get evenly spaced opacity. Output transformations are not applied to matrix rows.
 
-<u>`line:none` is the default</u>, so no cell borders are drawn unless a `line:[...]` block is given. The line uses the same attributes as `poly2d` lines; `lO:1` gives a 1-pixel border. <u>`txt:none` is the default</u>, so cell values are printed only when a `txt:[...]` block is given, using the same attributes as `txt` (`c:black, s:16` centers each value in its cell):
+<u>`line:none` is the default</u>, so no cell borders are drawn unless a `line:[...]` block is given. Like axis `line`, `s` (or `size`) sets thickness in pixels, so `s:1` gives a 1-pixel border. <u>`txt:none` is the default</u>, so cell values are printed only when a `txt:[...]` block is given, using the same attributes as `txt` (`c:black, s:16` centers each value in its cell):
 
 ```bash
-echo '3 4 $ 0 2 5 9 1 4 8 11 3 6 7 10' | zsat draw -s 'e0:{m2d fill:[c:steelblue, n:4], line:[lO:1, c:grey], txt:[c:black, s:16]}'
+echo '3 4 $ 0 2 5 9 1 4 8 11 3 6 7 10' | zsat draw -s 'e0:{m2d fill:[c:steelblue, n:4], line:[s:1, c:grey], txt:[c:black, s:16]}'
+```
+
+<u>`legend:none` is the default</u>. A legend draws color boxes for the bucket shades, with optional min/max labels and an optional frame, outside the matrix plot: the matrix keeps the size given by the pane (`size` in `panes`) even when the legend size or border changes. In legend `line`, `s:` sets thickness in pixels; in `border`, `w:` (or `width`) sets border thickness in pixels (default `1` when `border` is given), and the frame encloses both the boxes and the labels. In legend `txt`, `o` chooses on which side of the color boxes labels are plotted (`left` or `right` for a `left`/`right` legend, `up` or `down` for an `up`/`down` legend; default is the outer side), and `opacity` sets text opacity. When every bucket holds at most one distinct matrix value, one value is printed in the middle of each bucket (linearly spaced from `min` to `max`, so values `0, 1, 2` with 3 buckets give `0`, `1`, `2` in the three bucket middles). Otherwise the `n+1` bucket boundaries are labeled instead, with `min` at the bottom (vertical) or left (horizontal) border and `max` at the top or right border. Values are shown inside the legend border frame (when a border is drawn) whenever legend `txt` is enabled, even when matrix `txt` is on:
+
+```bash
+echo '3 4 $ 0 2 5 9 1 4 8 11 3 6 7 10' | zsat draw -s 'e0:{m2d fill:[c:steelblue, n:4], line:[s:1, c:grey], txt:[c:black, s:16], legend:[dx:20, dy:10, n:4, o:right, txt:[c:black, s:12, o:left], border:[w:1, c:grey]]}'
+```
+
+A larger example with a 10x15 matrix of random integers from `0` to `5` and `n:6` buckets: every bucket holds exactly one distinct value, so all six values are printed in the middles of the legend buckets (`5` at the top, `0` at the bottom):
+
+```bash
+echo '10 15 $ 5 5 1 2 1 5 3 1 5 5 4 0 5 0 4 3 1 4 0 5 0 4 2 5 3 5 1 5 3 3 2 4 4 0 5 0 2 4 3 3 4 3 0 4 3 0 1 4 5 5 2 0 5 4 5 3 2 4 3 5 4 5 4 2 1 3 3 1 2 0 5 2 1 5 1 4 5 0 0 1 4 4 3 4 1 5 2 2 1 4 0 2 1 2 3 4 3 2 3 4 0 5 1 4 0 4 1 0 5 4 1 5 0 3 1 1 5 2 1 0 5 0 0 5 3 5 2 0 1 4 0 4 3 3 1 2 4 3 1 1 2 5 3 3 3 5 1 1 4 5' \
+  | zsat draw -s 'e0:{m2d fill:[c:steelblue, n:6], line:[s:1, c:grey], legend:[dx:30, dy:36, n:6, o:right, txt:[c:black, s:22], border:[w:1, c:grey]]}'
 ```
 
 ## Persistent styles

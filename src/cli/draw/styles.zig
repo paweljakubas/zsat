@@ -4,6 +4,7 @@ const testing = std.testing;
 const mecha = @import("mecha");
 const common = @import("common.zig");
 const text = @import("text.zig");
+const inputs = @import("inputs.zig");
 
 // style
 pub const StyleType = enum {
@@ -192,6 +193,44 @@ pub const LineDashingType = struct {
     }
 };
 
+pub const LegendOrientation = enum {
+    left,
+    right,
+    up,
+    down,
+};
+
+pub const LegendLine = struct {
+    lineWidth: ?LineWidthType = null,
+    lineColor: ?LineColorType = null,
+    lineOpacity: ?LineOpacityType = null,
+    lineCap: ?LineCapType = null,
+    lineJoin: ?LineJoinType = null,
+    lineDashing: ?LineDashingType = null,
+};
+
+pub const LegendTxt = struct {
+    enabled: ?bool = null,
+    color: ?common.ColorName = null,
+    size: ?u16 = null,
+    opacity: ?u8 = null,
+    font: ?[]const u8 = null,
+    location: ?LegendOrientation = null,
+};
+
+pub const LegendStyle = struct {
+    enabled: bool = false,
+    dx: ?u16 = null,
+    dy: ?u16 = null,
+    n: ?u8 = null,
+    orientation: ?LegendOrientation = null,
+    min: ?f64 = null,
+    max: ?f64 = null,
+    line: ?LegendLine = null,
+    border: ?LegendLine = null,
+    txt: ?LegendTxt = null,
+};
+
 pub const Attributes = struct {
     lineWidth: ?LineWidthType = null,
     lineColor: ?LineColorType = null,
@@ -214,6 +253,7 @@ pub const Attributes = struct {
     txtSize: ?u16 = null,
     txtOpacity: ?u8 = null,
     txtFont: ?[]const u8 = null,
+    legend: ?LegendStyle = null,
 };
 
 pub const PointShape = enum {
@@ -244,7 +284,7 @@ fn attributesEmpty(a: Attributes) bool {
         a.fillColor == null and a.fillOpacity == null and a.fillNum == null and
         a.pointColor == null and a.pointOpacity == null and a.pointEnabled == null and
         a.txtEnabled == null and a.txtColor == null and a.txtSize == null and
-        a.txtOpacity == null and a.txtFont == null;
+        a.txtOpacity == null and a.txtFont == null and a.legend == null;
 }
 
 const AttributesUnion = union(enum) {
@@ -267,6 +307,7 @@ const AttributesUnion = union(enum) {
     txtSize: u16,
     txtOpacity: u8,
     txtFont: []const u8,
+    legendBlock: LegendStyle,
 };
 
 //Parsers
@@ -524,6 +565,32 @@ fn toLineWidthUnion(_: std.mem.Allocator, res: lineWidthTypeParserRawP.T) mecha.
     }
 }
 const lineWidthUnionParser = lineWidthTypeParserRaw.convert(toLineWidthUnion);
+
+const lineSizeParserRaw = mecha.combine(.{
+    mecha.oneOf(.{ mecha.string("size"), mecha.string("s") }).discard(),
+    common.skipWhitespace,
+    mecha.ascii.char(':').discard(),
+    common.skipWhitespace,
+    mecha.int(u16, .{}),
+});
+const lineSizeUnionParser = lineSizeParserRaw.convert(struct {
+    fn conv(_: std.mem.Allocator, res: u16) mecha.ConvertError!AttributesUnion {
+        return AttributesUnion{ .lineWidth = .{ .reference = .output, .value = res } };
+    }
+}.conv);
+
+const lineWidthWParserRaw = mecha.combine(.{
+    mecha.oneOf(.{ mecha.string("width"), mecha.string("w") }).discard(),
+    common.skipWhitespace,
+    mecha.ascii.char(':').discard(),
+    common.skipWhitespace,
+    mecha.int(u16, .{}),
+});
+const lineWidthWUnionParser = lineWidthWParserRaw.convert(struct {
+    fn conv(_: std.mem.Allocator, res: u16) mecha.ConvertError!AttributesUnion {
+        return AttributesUnion{ .lineWidth = .{ .reference = .output, .value = res } };
+    }
+}.conv);
 
 test "LineWidthTypeParserRaw" {
     var arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
@@ -1119,6 +1186,7 @@ fn manyToAttributes(arena: std.mem.Allocator, fields: []AttributesUnion) mecha.C
         .txtSize => |f| res.txtSize = f,
         .txtOpacity => |f| res.txtOpacity = f,
         .txtFont => |f| res.txtFont = f,
+        .legendBlock => |f| res.legend = f,
     };
 
     arena.free(fields);
@@ -1267,15 +1335,17 @@ test "attributesParserBracketedUnion" {
 // `point:[...] | none` at the style-body level. Each body is the flat key
 // syntax restricted to that block's keys; the `none` form collapses to the
 // one field that turns the aspect off.
-const lineBlockAttrsParser = mecha.many(mecha.oneOf(.{
+const lineBlockAttrUnionParser = mecha.oneOf(.{
     lineWidthUnionParser,
+    lineSizeUnionParser,
     lineColorUnionParser,
     lineOpacityUnionParser,
     lineCapUnionParser,
     lineJoinUnionParser,
     lineDashingNullParser,
     lineDashingUnionParser,
-}), .{ .separator = attributeSeparatorParser }).convert(manyToAttributes);
+});
+const lineBlockAttrsParser = mecha.many(lineBlockAttrUnionParser, .{ .separator = attributeSeparatorParser }).convert(manyToAttributes);
 
 const fillBlockAttrsParser = mecha.many(mecha.oneOf(.{
     fillColorUnionParser,
@@ -1461,6 +1531,348 @@ fn toTxtBlockUnion(_: std.mem.Allocator, res: txtBlockParserRawP.T) mecha.Conver
 }
 const txtBlockUnionParser = txtBlockParserRaw.convert(toTxtBlockUnion);
 
+const LegendAttrUnion = union(enum) {
+    dx: u16,
+    dy: u16,
+    n: u8,
+    orientation: LegendOrientation,
+    min: f64,
+    max: f64,
+    line: LegendLine,
+    border: LegendLine,
+    txt: LegendTxt,
+};
+
+pub fn defaultLegendTxtLocation(orientation: LegendOrientation) LegendOrientation {
+    return switch (orientation) {
+        .left => .left,
+        .right => .right,
+        .up => .up,
+        .down => .down,
+    };
+}
+
+pub fn legendTxtLocationFits(orientation: LegendOrientation, location: LegendOrientation) bool {
+    return switch (orientation) {
+        .left, .right => location == .left or location == .right,
+        .up, .down => location == .up or location == .down,
+    };
+}
+
+const legendDxParserRaw = mecha.combine(.{
+    mecha.oneOf(.{ mecha.string("dimx"), mecha.string("dx") }).discard(),
+    common.skipWhitespace,
+    mecha.ascii.char(':').discard(),
+    common.skipWhitespace,
+    mecha.int(u16, .{}),
+});
+const legendDxUnionParser = legendDxParserRaw.convert(struct {
+    fn conv(_: std.mem.Allocator, res: u16) mecha.ConvertError!LegendAttrUnion {
+        return LegendAttrUnion{ .dx = res };
+    }
+}.conv);
+
+const legendDyParserRaw = mecha.combine(.{
+    mecha.oneOf(.{ mecha.string("dimy"), mecha.string("dy") }).discard(),
+    common.skipWhitespace,
+    mecha.ascii.char(':').discard(),
+    common.skipWhitespace,
+    mecha.int(u16, .{}),
+});
+const legendDyUnionParser = legendDyParserRaw.convert(struct {
+    fn conv(_: std.mem.Allocator, res: u16) mecha.ConvertError!LegendAttrUnion {
+        return LegendAttrUnion{ .dy = res };
+    }
+}.conv);
+
+const legendNParserRaw = mecha.combine(.{
+    mecha.string("n").discard(),
+    common.skipWhitespace,
+    mecha.ascii.char(':').discard(),
+    common.skipWhitespace,
+    mecha.int(u8, .{}),
+});
+const legendNUnionParser = legendNParserRaw.convert(struct {
+    fn conv(_: std.mem.Allocator, res: u8) mecha.ConvertError!LegendAttrUnion {
+        if (res < 2) return error.ConversionFailed;
+        return LegendAttrUnion{ .n = res };
+    }
+}.conv);
+
+const legendOrientationValueParser = mecha.oneOf(.{
+    mecha.string("left").convert(struct {
+        fn conv(_: std.mem.Allocator, _: []const u8) mecha.ConvertError!LegendOrientation {
+            return .left;
+        }
+    }.conv),
+    mecha.string("right").convert(struct {
+        fn conv(_: std.mem.Allocator, _: []const u8) mecha.ConvertError!LegendOrientation {
+            return .right;
+        }
+    }.conv),
+    mecha.string("up").convert(struct {
+        fn conv(_: std.mem.Allocator, _: []const u8) mecha.ConvertError!LegendOrientation {
+            return .up;
+        }
+    }.conv),
+    mecha.string("down").convert(struct {
+        fn conv(_: std.mem.Allocator, _: []const u8) mecha.ConvertError!LegendOrientation {
+            return .down;
+        }
+    }.conv),
+});
+
+const legendOrientationParserRaw = mecha.combine(.{
+    mecha.oneOf(.{ mecha.string("orientation"), mecha.string("o") }).discard(),
+    common.skipWhitespace,
+    mecha.ascii.char(':').discard(),
+    common.skipWhitespace,
+    legendOrientationValueParser,
+});
+const legendOrientationUnionParser = legendOrientationParserRaw.convert(struct {
+    fn conv(_: std.mem.Allocator, res: LegendOrientation) mecha.ConvertError!LegendAttrUnion {
+        return LegendAttrUnion{ .orientation = res };
+    }
+}.conv);
+
+const legendMinParserRaw = mecha.combine(.{
+    mecha.string("min").discard(),
+    common.skipWhitespace,
+    mecha.ascii.char(':').discard(),
+    common.skipWhitespace,
+    inputs.floatParser,
+});
+const legendMinUnionParser = legendMinParserRaw.convert(struct {
+    fn conv(_: std.mem.Allocator, res: f64) mecha.ConvertError!LegendAttrUnion {
+        return LegendAttrUnion{ .min = res };
+    }
+}.conv);
+
+const legendMaxParserRaw = mecha.combine(.{
+    mecha.string("max").discard(),
+    common.skipWhitespace,
+    mecha.ascii.char(':').discard(),
+    common.skipWhitespace,
+    inputs.floatParser,
+});
+const legendMaxUnionParser = legendMaxParserRaw.convert(struct {
+    fn conv(_: std.mem.Allocator, res: f64) mecha.ConvertError!LegendAttrUnion {
+        return LegendAttrUnion{ .max = res };
+    }
+}.conv);
+
+fn lineAttrsToLegendLine(attrs: Attributes) LegendLine {
+    return .{
+        .lineWidth = attrs.lineWidth,
+        .lineColor = attrs.lineColor,
+        .lineOpacity = attrs.lineOpacity,
+        .lineCap = attrs.lineCap,
+        .lineJoin = attrs.lineJoin,
+        .lineDashing = attrs.lineDashing,
+    };
+}
+
+const legendLineBlockAttrsParser = lineBlockAttrsParser.convert(struct {
+    fn conv(_: std.mem.Allocator, attrs: Attributes) mecha.ConvertError!LegendLine {
+        return lineAttrsToLegendLine(attrs);
+    }
+}.conv);
+const legendBorderBlockAttrsParser = mecha.many(mecha.oneOf(.{ lineWidthWUnionParser, lineBlockAttrUnionParser }), .{ .separator = attributeSeparatorParser }).convert(manyToAttributes).convert(struct {
+    fn conv(_: std.mem.Allocator, attrs: Attributes) mecha.ConvertError!LegendLine {
+        return lineAttrsToLegendLine(attrs);
+    }
+}.conv);
+
+const legendLineNoneContentParser = mecha.string("none").convert(struct {
+    fn conv(_: std.mem.Allocator, _: []const u8) mecha.ConvertError!LegendLine {
+        return .{ .lineWidth = LineWidthType{ .reference = .output, .value = 0 } };
+    }
+}.conv);
+
+const legendLineContentParser = mecha.oneOf(.{
+    legendLineNoneContentParser,
+    mecha.combine(.{ skipOpenRecBracket, common.skipWhitespace, legendLineBlockAttrsParser, skipCloseRecBracket }),
+});
+const legendBorderContentParser = mecha.oneOf(.{
+    legendLineNoneContentParser,
+    mecha.combine(.{ skipOpenRecBracket, common.skipWhitespace, legendBorderBlockAttrsParser, skipCloseRecBracket }),
+});
+
+const legendLineParserRaw = mecha.combine(.{
+    mecha.string("line").discard(),
+    common.skipWhitespace,
+    mecha.ascii.char(':').discard(),
+    common.skipWhitespace,
+    legendLineContentParser,
+});
+const legendLineUnionParser = legendLineParserRaw.convert(struct {
+    fn conv(_: std.mem.Allocator, res: LegendLine) mecha.ConvertError!LegendAttrUnion {
+        return LegendAttrUnion{ .line = res };
+    }
+}.conv);
+
+const legendBorderParserRaw = mecha.combine(.{
+    mecha.string("border").discard(),
+    common.skipWhitespace,
+    mecha.ascii.char(':').discard(),
+    common.skipWhitespace,
+    legendBorderContentParser,
+});
+const legendBorderUnionParser = legendBorderParserRaw.convert(struct {
+    fn conv(_: std.mem.Allocator, res: LegendLine) mecha.ConvertError!LegendAttrUnion {
+        return LegendAttrUnion{ .border = res };
+    }
+}.conv);
+
+const LegendTxtAttrUnion = union(enum) {
+    color: common.ColorName,
+    size: u16,
+    opacity: u8,
+    font: []const u8,
+    location: LegendOrientation,
+};
+
+const legendTxtOpacityParserRaw = mecha.combine(.{
+    mecha.string("opacity").discard(),
+    common.skipWhitespace,
+    mecha.ascii.char(':').discard(),
+    common.skipWhitespace,
+    mecha.int(u8, .{}),
+});
+const legendTxtLocationParserRaw = mecha.combine(.{
+    mecha.oneOf(.{ mecha.string("location"), mecha.string("o") }).discard(),
+    common.skipWhitespace,
+    mecha.ascii.char(':').discard(),
+    common.skipWhitespace,
+    legendOrientationValueParser,
+});
+
+const legendTxtAttrUnionParser = mecha.oneOf(.{
+    legendTxtOpacityParserRaw.convert(struct {
+        fn conv(_: std.mem.Allocator, res: u8) mecha.ConvertError!LegendTxtAttrUnion {
+            return LegendTxtAttrUnion{ .opacity = try validateOpacity(res) };
+        }
+    }.conv),
+    legendTxtLocationParserRaw.convert(struct {
+        fn conv(_: std.mem.Allocator, res: LegendOrientation) mecha.ConvertError!LegendTxtAttrUnion {
+            return LegendTxtAttrUnion{ .location = res };
+        }
+    }.conv),
+    txtColorParserRaw.convert(struct {
+        fn conv(_: std.mem.Allocator, res: common.ColorName) mecha.ConvertError!LegendTxtAttrUnion {
+            return LegendTxtAttrUnion{ .color = res };
+        }
+    }.conv),
+    txtSizeParserRaw.convert(struct {
+        fn conv(_: std.mem.Allocator, res: u16) mecha.ConvertError!LegendTxtAttrUnion {
+            return LegendTxtAttrUnion{ .size = res };
+        }
+    }.conv),
+    txtFontParserRaw.convert(struct {
+        fn conv(_: std.mem.Allocator, res: []const u8) mecha.ConvertError!LegendTxtAttrUnion {
+            return LegendTxtAttrUnion{ .font = res };
+        }
+    }.conv),
+});
+
+fn manyToLegendTxt(arena: std.mem.Allocator, fields: []LegendTxtAttrUnion) mecha.ConvertError!LegendTxt {
+    var res = LegendTxt{ .enabled = true };
+    for (fields) |field| switch (field) {
+        .color => |v| res.color = v,
+        .size => |v| res.size = v,
+        .opacity => |v| res.opacity = v,
+        .font => |v| res.font = v,
+        .location => |v| res.location = v,
+    };
+    arena.free(fields);
+    return res;
+}
+
+const legendTxtBlockAttrsParser = mecha.many(legendTxtAttrUnionParser, .{ .separator = attributeSeparatorParser, .min = 1 }).convert(manyToLegendTxt);
+
+const legendTxtContentParser = mecha.oneOf(.{
+    mecha.string("none").convert(struct {
+        fn conv(_: std.mem.Allocator, _: []const u8) mecha.ConvertError!LegendTxt {
+            return .{ .enabled = false };
+        }
+    }.conv),
+    mecha.combine(.{ skipOpenRecBracket, common.skipWhitespace, legendTxtBlockAttrsParser, skipCloseRecBracket }),
+});
+
+const legendTxtParserRaw = mecha.combine(.{
+    mecha.string("txt").discard(),
+    common.skipWhitespace,
+    mecha.ascii.char(':').discard(),
+    common.skipWhitespace,
+    legendTxtContentParser,
+});
+const legendTxtUnionParser = legendTxtParserRaw.convert(struct {
+    fn conv(_: std.mem.Allocator, res: LegendTxt) mecha.ConvertError!LegendAttrUnion {
+        return LegendAttrUnion{ .txt = res };
+    }
+}.conv);
+
+const legendAttrUnionParser = mecha.oneOf(.{
+    legendDxUnionParser,
+    legendDyUnionParser,
+    legendNUnionParser,
+    legendOrientationUnionParser,
+    legendMinUnionParser,
+    legendMaxUnionParser,
+    legendLineUnionParser,
+    legendBorderUnionParser,
+    legendTxtUnionParser,
+});
+const legendAttrsParser = mecha.many(legendAttrUnionParser, .{ .collect = true, .min = 1, .separator = mecha.oneOf(.{ common.skipComma, common.skipWhitespace }) });
+fn manyToLegend(arena: std.mem.Allocator, fields: []LegendAttrUnion) mecha.ConvertError!LegendStyle {
+    var res = LegendStyle{ .enabled = true };
+    for (fields) |field| switch (field) {
+        .dx => |v| res.dx = v,
+        .dy => |v| res.dy = v,
+        .n => |v| res.n = v,
+        .orientation => |v| res.orientation = v,
+        .min => |v| res.min = v,
+        .max => |v| res.max = v,
+        .line => |v| res.line = v,
+        .border => |v| res.border = v,
+        .txt => |v| res.txt = v,
+    };
+    arena.free(fields);
+    if (res.orientation) |o| {
+        if (res.txt) |t| {
+            if (t.location) |loc| {
+                if (!legendTxtLocationFits(o, loc)) return error.ConversionFailed;
+            }
+        }
+    }
+    return res;
+}
+const legendBlockAttrsParser = legendAttrsParser.convert(manyToLegend);
+
+const legendNoneParser = mecha.string("none").convert(struct {
+    fn conv(_: std.mem.Allocator, _: []const u8) mecha.ConvertError!LegendStyle {
+        return LegendStyle{ .enabled = false };
+    }
+}.conv);
+
+const legendContentParser = mecha.oneOf(.{
+    legendNoneParser,
+    mecha.combine(.{ skipOpenRecBracket, common.skipWhitespace, legendBlockAttrsParser, skipCloseRecBracket }),
+});
+
+const legendBlockParserRaw = mecha.combine(.{
+    mecha.string("legend").discard(),
+    common.skipWhitespace,
+    mecha.ascii.char(':').discard(),
+    common.skipWhitespace,
+    legendContentParser,
+});
+const legendBlockParserRawP = @TypeOf(legendBlockParserRaw);
+fn toLegendBlockUnion(_: std.mem.Allocator, res: legendBlockParserRawP.T) mecha.ConvertError!StyleValueUnion {
+    return StyleValueUnion{ .attributes = Attributes{ .legend = res } };
+}
+const legendBlockUnionParser = legendBlockParserRaw.convert(toLegendBlockUnion);
+
 //Style parser
 const styleValueUnionParser = mecha.oneOf(.{
     styleTypeUnionParser,
@@ -1471,6 +1883,7 @@ const styleValueUnionParser = mecha.oneOf(.{
     fillBlockUnionParser,
     pointBlockUnionParser,
     txtBlockUnionParser,
+    legendBlockUnionParser,
     attributesParserBracketedUnion,
 });
 // Between body fields either a comma or plain whitespace separates them, so
@@ -1481,6 +1894,36 @@ const many_styleValueUnionParser = mecha.many(styleValueUnionParser, .{ .separat
 /// keep what `dst` already had. Sub-blocks of one body arrive as separate
 /// attribute sets and inheritance arrives as an override, and both have to
 /// accumulate field for field rather than replace the whole struct.
+fn mergeLegendLine(dst: *?LegendLine, src: ?LegendLine) void {
+    if (src) |s| {
+        if (dst.*) |*d| {
+            if (s.lineWidth) |v| d.lineWidth = v;
+            if (s.lineColor) |v| d.lineColor = v;
+            if (s.lineOpacity) |v| d.lineOpacity = v;
+            if (s.lineCap) |v| d.lineCap = v;
+            if (s.lineJoin) |v| d.lineJoin = v;
+            if (s.lineDashing) |v| d.lineDashing = v;
+        } else {
+            dst.* = s;
+        }
+    }
+}
+
+fn mergeLegendTxt(dst: *?LegendTxt, src: ?LegendTxt) void {
+    if (src) |s| {
+        if (dst.*) |*d| {
+            if (s.enabled) |v| d.enabled = v;
+            if (s.color) |v| d.color = v;
+            if (s.size) |v| d.size = v;
+            if (s.opacity) |v| d.opacity = v;
+            if (s.font) |v| d.font = v;
+            if (s.location) |v| d.location = v;
+        } else {
+            dst.* = s;
+        }
+    }
+}
+
 fn mergeAttributes(dst: *Attributes, src: Attributes) void {
     if (src.lineWidth) |v| dst.lineWidth = v;
     if (src.lineColor) |v| dst.lineColor = v;
@@ -1501,6 +1944,27 @@ fn mergeAttributes(dst: *Attributes, src: Attributes) void {
     if (src.txtSize) |v| dst.txtSize = v;
     if (src.txtOpacity) |v| dst.txtOpacity = v;
     if (src.txtFont) |v| dst.txtFont = v;
+    if (src.legend) |sl| {
+        if (!sl.enabled) {
+            dst.legend = LegendStyle{ .enabled = false };
+        } else if (dst.legend) |*dl| {
+            if (dl.enabled) {
+                if (sl.dx) |v| dl.dx = v;
+                if (sl.dy) |v| dl.dy = v;
+                if (sl.n) |v| dl.n = v;
+                if (sl.orientation) |v| dl.orientation = v;
+                if (sl.min) |v| dl.min = v;
+                if (sl.max) |v| dl.max = v;
+                mergeLegendLine(&dl.line, sl.line);
+                mergeLegendLine(&dl.border, sl.border);
+                mergeLegendTxt(&dl.txt, sl.txt);
+            } else {
+                dl.* = sl;
+            }
+        } else {
+            dst.legend = sl;
+        }
+    }
 }
 
 fn mergeStyleAttributes(style_value: *StyleValue, attrs: Attributes) void {
@@ -1956,6 +2420,7 @@ pub const m2dDefaultStyleValue = blk: {
     sv.attributes.?.txtSize = 16;
     sv.attributes.?.txtOpacity = 100;
     sv.attributes.?.txtFont = null;
+    sv.attributes.?.legend = LegendStyle{ .enabled = false };
     break :blk sv;
 };
 
@@ -2218,6 +2683,138 @@ fn dashingValue(allocator: std.mem.Allocator, has_dashing: bool, ld: LineDashing
     return std.fmt.allocPrint(allocator, "{s} {}", .{ inner, ld.offset });
 }
 
+fn m2dLineWidthTag(reference: ReferenceFrame) []const u8 {
+    return switch (reference) {
+        .output => "s",
+        else => lineWidthTag(reference),
+    };
+}
+
+fn legendBorderWidthTag(reference: ReferenceFrame) []const u8 {
+    return switch (reference) {
+        .output => "w",
+        else => lineWidthTag(reference),
+    };
+}
+
+fn legendLineBlock(allocator: std.mem.Allocator, name: []const u8, line: ?LegendLine, full: bool, is_border: bool) ![]const u8 {
+    const base = m2dDefaultStyleValue.attributes.?;
+    const default_lw: LineWidthType = if (is_border) .{ .reference = .output, .value = 1 } else base.lineWidth.?;
+    const lw = if (line) |l| l.lineWidth orelse default_lw else default_lw;
+    const lc = if (line) |l| l.lineColor orelse base.lineColor.? else base.lineColor.?;
+    const lo = if (line) |l| l.lineOpacity orelse base.lineOpacity.? else base.lineOpacity.?;
+    const le = if (line) |l| l.lineCap orelse base.lineCap.? else base.lineCap.?;
+    const lj = if (line) |l| l.lineJoin orelse base.lineJoin.? else base.lineJoin.?;
+    const has_dash = if (line) |l| (l.lineDashing != null and l.lineDashing.?.onOff.len > 0) else false;
+    const explicit = line orelse LegendLine{};
+    const width_is_zero = if (explicit.lineWidth) |w| w.reference == .output and w.value == 0 else false;
+    const is_none = width_is_zero and
+        explicit.lineColor == null and
+        explicit.lineOpacity == null and
+        explicit.lineCap == null and
+        explicit.lineJoin == null and
+        explicit.lineDashing == null;
+    if (is_none) return std.fmt.allocPrint(allocator, "{s}:none", .{name});
+
+    var fields: std.ArrayList([]const u8) = .empty;
+    defer {
+        for (fields.items) |f| allocator.free(f);
+        fields.deinit(allocator);
+    }
+    if (full or explicit.lineWidth != null)
+        try fields.append(allocator, try std.fmt.allocPrint(allocator, "{s}:{}", .{ if (is_border) legendBorderWidthTag(lw.reference) else m2dLineWidthTag(lw.reference), lw.value }));
+    if (full or explicit.lineColor != null)
+        try fields.append(allocator, try std.fmt.allocPrint(allocator, "c:{s}", .{@tagName(lc.value)}));
+    if (full or explicit.lineOpacity != null)
+        try fields.append(allocator, try std.fmt.allocPrint(allocator, "o:{}", .{lo.value}));
+    if (full or explicit.lineCap != null)
+        try fields.append(allocator, try std.fmt.allocPrint(allocator, "e:{s}", .{@tagName(le.value)}));
+    if (full or explicit.lineJoin != null)
+        try fields.append(allocator, try std.fmt.allocPrint(allocator, "j:{s}", .{@tagName(lj.value)}));
+    if (full) {
+        const dv = try dashingValue(allocator, has_dash, if (line) |l| l.lineDashing orelse LineDashingType.defaultLineDashingType() else LineDashingType.defaultLineDashingType());
+        defer allocator.free(dv);
+        try fields.append(allocator, try std.fmt.allocPrint(allocator, "d:{s}", .{dv}));
+    } else if (line) |l| {
+        if (l.lineDashing) |dashing| {
+            if (dashing.onOff.len == 0) {
+                try fields.append(allocator, try allocator.dupe(u8, "d:none"));
+            } else {
+                var dashes: std.ArrayList([]const u8) = .empty;
+                defer dashes.deinit(allocator);
+                for (dashing.onOff, 0..) |v, i| {
+                    if (i > 0) try dashes.append(allocator, try allocator.dupe(u8, ", "));
+                    try dashes.append(allocator, try std.fmt.allocPrint(allocator, "{}", .{v}));
+                }
+                try fields.append(allocator, try std.fmt.allocPrint(allocator, "{s}:[{s}] {}", .{ dashingTag(dashing.reference), try std.mem.join(allocator, "", dashes.items), dashing.offset }));
+            }
+        }
+    }
+    const inner = try std.mem.join(allocator, ", ", fields.items);
+    defer allocator.free(inner);
+    return std.fmt.allocPrint(allocator, "{s}:[{s}]", .{ name, inner });
+}
+
+fn legendTxtBlock(allocator: std.mem.Allocator, txt: ?LegendTxt, full: bool, default_loc: LegendOrientation) ![]const u8 {
+    if (txt == null or txt.?.enabled == false) return allocator.dupe(u8, "txt:none");
+    const t = txt.?;
+    const color = t.color orelse .black;
+    const size = t.size orelse 16;
+    const opacity = t.opacity orelse 100;
+    const font = t.font orelse "default";
+    const loc = t.location orelse default_loc;
+    var fields: std.ArrayList([]const u8) = .empty;
+    defer {
+        for (fields.items) |f| allocator.free(f);
+        fields.deinit(allocator);
+    }
+    if (full or t.color != null) try fields.append(allocator, try std.fmt.allocPrint(allocator, "c:{s}", .{@tagName(color)}));
+    if (full or t.size != null) try fields.append(allocator, try std.fmt.allocPrint(allocator, "s:{}", .{size}));
+    if (full or t.location != null) try fields.append(allocator, try std.fmt.allocPrint(allocator, "o:{s}", .{@tagName(loc)}));
+    if (full or t.font != null) try fields.append(allocator, try std.fmt.allocPrint(allocator, "f:{s}", .{font}));
+    if (full or t.opacity != null) try fields.append(allocator, try std.fmt.allocPrint(allocator, "opacity:{}", .{opacity}));
+    if (fields.items.len == 0) try fields.append(allocator, try allocator.dupe(u8, "c:black"));
+    const inner = try std.mem.join(allocator, ", ", fields.items);
+    defer allocator.free(inner);
+    return std.fmt.allocPrint(allocator, "txt:[{s}]", .{inner});
+}
+
+fn serializeLegend(allocator: std.mem.Allocator, legend: ?LegendStyle, full: bool) ![]const u8 {
+    const l = legend orelse LegendStyle{};
+    if (!l.enabled) return if (full) allocator.dupe(u8, ", legend:none") else allocator.dupe(u8, "");
+
+    var fields: std.ArrayList([]const u8) = .empty;
+    defer {
+        for (fields.items) |f| allocator.free(f);
+        fields.deinit(allocator);
+    }
+    const dx = l.dx orelse 20;
+    const dy = l.dy orelse 16;
+    const n = l.n orelse 2;
+    const o = l.orientation orelse .right;
+    if (full or l.dx != null) try fields.append(allocator, try std.fmt.allocPrint(allocator, "dx:{}", .{dx}));
+    if (full or l.dy != null) try fields.append(allocator, try std.fmt.allocPrint(allocator, "dy:{}", .{dy}));
+    if (full or l.n != null) try fields.append(allocator, try std.fmt.allocPrint(allocator, "n:{}", .{n}));
+    if (full or l.orientation != null) try fields.append(allocator, try std.fmt.allocPrint(allocator, "o:{s}", .{@tagName(o)}));
+    if (l.min) |v| try fields.append(allocator, try std.fmt.allocPrint(allocator, "min:{d}", .{v}));
+    if (l.max) |v| try fields.append(allocator, try std.fmt.allocPrint(allocator, "max:{d}", .{v}));
+
+    const line_part = try legendLineBlock(allocator, "line", l.line, full, false);
+    defer allocator.free(line_part);
+    if (full or l.line != null) try fields.append(allocator, try allocator.dupe(u8, line_part));
+    const border_part = try legendLineBlock(allocator, "border", l.border, full, true);
+    defer allocator.free(border_part);
+    if (full or l.border != null) try fields.append(allocator, try allocator.dupe(u8, border_part));
+    const txt_part = try legendTxtBlock(allocator, l.txt, full, defaultLegendTxtLocation(o));
+    defer allocator.free(txt_part);
+    if (full or l.txt != null) try fields.append(allocator, try allocator.dupe(u8, txt_part));
+    if (fields.items.len == 0) try fields.append(allocator, try allocator.dupe(u8, "dx:20"));
+
+    const inner = try std.mem.join(allocator, ", ", fields.items);
+    defer allocator.free(inner);
+    return std.fmt.allocPrint(allocator, ", legend:[{s}]", .{inner});
+}
+
 /// Serializes a resolved Style to its string representation, filling in defaults.
 /// Suitable for --debug output so users see the effective settings.
 pub fn serializeStyle(allocator: std.mem.Allocator, style: Style) ![]const u8 {
@@ -2280,7 +2877,10 @@ pub fn serializeStyle(allocator: std.mem.Allocator, style: Style) ![]const u8 {
         else
             try allocator.dupe(u8, ", txt:none");
         defer allocator.free(txt_part);
-        try parts.append(allocator, try std.fmt.allocPrint(allocator, " [line:[l:{}, c: {s}, o: {}, e:{s}, j: {s}, d:{s}], fill:[c: {s}, n: {}]{s}]}}", .{
+        const legend_part = try serializeLegend(allocator, attrs.legend orelse base.legend, true);
+        defer allocator.free(legend_part);
+        try parts.append(allocator, try std.fmt.allocPrint(allocator, " [line:[{s}:{}, c: {s}, o: {}, e:{s}, j: {s}, d:{s}], fill:[c: {s}, n: {}]{s}{s}]}}", .{
+            m2dLineWidthTag(l.reference),
             l.value,
             @tagName(lc.value),
             lo.value,
@@ -2290,6 +2890,7 @@ pub fn serializeStyle(allocator: std.mem.Allocator, style: Style) ![]const u8 {
             @tagName(fc.value),
             fn_.value,
             txt_part,
+            legend_part,
         }));
         return try std.mem.join(allocator, "", parts.items);
     }
@@ -2455,7 +3056,7 @@ pub fn serializeStyleMinimal(allocator: std.mem.Allocator, name: []const u8, sty
         var line_fields: std.ArrayList([]const u8) = .empty;
         defer line_fields.deinit(allocator);
         const width = attrs.lineWidth orelse m2d_attrs.lineWidth.?;
-        if (width.reference != m2d_attrs.lineWidth.?.reference or width.value != m2d_attrs.lineWidth.?.value) try line_fields.append(allocator, try std.fmt.allocPrint(allocator, "{s}:{}", .{ lineWidthTag(width.reference), width.value }));
+        if (width.reference != m2d_attrs.lineWidth.?.reference or width.value != m2d_attrs.lineWidth.?.value) try line_fields.append(allocator, try std.fmt.allocPrint(allocator, "{s}:{}", .{ m2dLineWidthTag(width.reference), width.value }));
         const line_color = attrs.lineColor orelse m2d_attrs.lineColor.?;
         if (line_color.value != m2d_attrs.lineColor.?.value) try line_fields.append(allocator, try std.fmt.allocPrint(allocator, "c:{s}", .{@tagName(line_color.value)}));
         const line_opacity = attrs.lineOpacity orelse m2d_attrs.lineOpacity.?;
@@ -2504,6 +3105,9 @@ pub fn serializeStyleMinimal(allocator: std.mem.Allocator, name: []const u8, sty
             if (txt_fields.items.len == 0) try txt_fields.append(allocator, try allocator.dupe(u8, "c:black"));
             try body.append(allocator, try std.fmt.allocPrint(allocator, "txt:[{s}]", .{try std.mem.join(allocator, ", ", txt_fields.items)}));
         }
+        const legend_part = try serializeLegend(allocator, attrs.legend, false);
+        defer allocator.free(legend_part);
+        if (legend_part.len > 0) try body.append(allocator, try std.fmt.allocPrint(allocator, "legend:[{s}]", .{legend_part[10 .. legend_part.len - 1]}));
     } else if (style_type == .poly2d) {
         // Each aspect gets its own sub-block, and only the parts that differ
         // from the defaults go in: an aspect left alone writes no block at all.
@@ -2652,7 +3256,7 @@ test "m2d style defaults and serialization" {
     try testing.expectEqual(@as(u8, 2), resolved.styleValue.attributes.?.fillNum.?.value);
     try testing.expectEqual(@as(u16, 0), resolved.styleValue.attributes.?.lineWidth.?.value);
     const debug_text = try serializeStyle(a, resolved);
-    try testing.expectEqualStrings("e0:{m2d xy fixed last [line:[l:0, c: black, o: 100, e:none, j: none, d:none], fill:[c: black, n: 2], txt:none]}", debug_text);
+    try testing.expectEqualStrings("e0:{m2d xy fixed last [line:[s:0, c: black, o: 100, e:none, j: none, d:none], fill:[c: black, n: 2], txt:none, legend:none]}", debug_text);
     const saved = try serializeStyleMinimal(a, "e0", resolved);
     try testing.expectEqualStrings("e0:{m2d}", saved);
 
@@ -2671,7 +3275,7 @@ test "m2d style defaults and serialization" {
     try testing.expectEqual(@as(u16, 12), resolved_txt.styleValue.attributes.?.txtSize.?);
     try testing.expectEqual(@as(u8, 80), resolved_txt.styleValue.attributes.?.txtOpacity.?);
     try testing.expectEqualStrings("e0:{m2d txt:[c:white, s:12, o:80]}", try serializeStyleMinimal(a, "e0", resolved_txt));
-    try testing.expectEqualStrings("e0:{m2d xy fixed last [line:[l:0, c: black, o: 100, e:none, j: none, d:none], fill:[c: black, n: 2], txt:[c: white, s: 12, f: default, o: 80]]}", try serializeStyle(a, resolved_txt));
+    try testing.expectEqualStrings("e0:{m2d xy fixed last [line:[s:0, c: black, o: 100, e:none, j: none, d:none], fill:[c: black, n: 2], txt:[c: white, s: 12, f: default, o: 80], legend:none]}", try serializeStyle(a, resolved_txt));
 }
 
 test "serializeStyleMinimal saves a style that reads back the same" {
@@ -2712,12 +3316,25 @@ test "serializeStyleMinimal saves a style that reads back the same" {
         "e0:{m2d fill:[c: red, n: 3]}",
         "e0:{m2d fill:[n: 4]}",
         "e0:{m2d line:none}",
+        "e0:{m2d line:[s: 1, c: red, o: 50]}",
         "e0:{m2d line:[lO: 1, c: red, o: 50]}",
         "e0:{m2d line:[l: 2, e: round, j: bevel, d: [2, 3] 5], fill:[c: blue, n: 3]}",
         "e0:{m2d txt:none}",
         "e0:{m2d txt:[c:black]}",
         "e0:{m2d txt:[c:white, s:12, o:80, f:default]}",
-        "e0:{m2d line:[lO:1, c:grey], fill:[c:steelblue, n:4], txt:[c:blue, s:14]}",
+        "e0:{m2d line:[s:1, c:grey], fill:[c:steelblue, n:4], txt:[c:blue, s:14]}",
+        "e0:{m2d legend:none}",
+        "e0:{m2d legend:[dx:20, dy:16, n:2, o:right]}",
+        "e0:{m2d legend:[dimx:30, dimy:12, o:down, min:-5.5, max:10.25, txt:[c:black, s:12], border:[w:1, c:grey], line:[s:1, c:white]]}",
+        "e0:{m2d legend:[o:left, txt:none, line:none, border:none]}",
+        "e0:{m2d legend:[line:[l:1, c:white], border:[w:2, c:grey]]}",
+        "e0:{m2d legend:[line:[s:1], border:[w:2]]}",
+        "e0:{m2d legend:[line:[lO:1], border:[w:0]]}",
+        "e0:{m2d legend:[border:[c:grey]]}",
+        "e0:{m2d legend:[o:right, txt:[c:black, s:12, o:left, opacity:80]]}",
+        "e0:{m2d legend:[o:left, txt:[o:right]]}",
+        "e0:{m2d legend:[o:down, txt:[o:up, opacity:60]]}",
+        "e0:{m2d legend:[o:up, txt:[o:down], border:[w:12]]}",
     };
 
     for (cases) |case| {
@@ -2733,6 +3350,38 @@ test "serializeStyleMinimal saves a style that reads back the same" {
             return err;
         };
     }
+}
+
+test "m2d legend border width, line s width and txt location" {
+    var arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+
+    const parsed = try stylesParser.parse(a, "e0:{m2d legend:[o:right, line:[s:2, c:white], border:[w:1, c:grey], txt:[o:left, s:12, opacity:75]]}");
+    try testing.expect(parsed.value == .ok);
+    const resolved = try resolveStyles(a, parsed.value.ok);
+    const legend = resolved[0].styleValue.attributes.?.legend.?;
+    try testing.expect(legend.enabled);
+    try testing.expectEqual(LineWidthType{ .reference = .output, .value = 2 }, legend.line.?.lineWidth.?);
+    try testing.expectEqual(LineWidthType{ .reference = .output, .value = 1 }, legend.border.?.lineWidth.?);
+    try testing.expectEqual(LegendOrientation.left, legend.txt.?.location.?);
+    try testing.expectEqual(@as(u8, 75), legend.txt.?.opacity.?);
+
+    const debug_text = try serializeStyle(a, resolved[0]);
+    try testing.expect(std.mem.indexOf(u8, debug_text, "line:[s:2,") != null);
+    try testing.expect(std.mem.indexOf(u8, debug_text, "border:[w:1,") != null);
+    try testing.expect(std.mem.indexOf(u8, debug_text, "lO:") == null);
+    try testing.expect(std.mem.indexOf(u8, debug_text, "sp:") == null);
+    try testing.expect(std.mem.indexOf(u8, debug_text, "o:left") != null);
+    try testing.expect(std.mem.indexOf(u8, debug_text, "opacity:75") != null);
+
+    const default_border_w = try stylesParser.parse(a, "e0:{m2d legend:[border:[c:grey]]}");
+    const resolved_default_border = try resolveStyles(a, default_border_w.value.ok);
+    const default_border_debug = try serializeStyle(a, resolved_default_border[0]);
+    try testing.expect(std.mem.indexOf(u8, default_border_debug, "border:[w:1, c:grey,") != null);
+
+    const bad_txt_loc = try stylesParser.parse(a, "e0:{m2d legend:[o:right, txt:[o:up]]}");
+    try testing.expect(bad_txt_loc.value == .err or bad_txt_loc.index != "e0:{m2d legend:[o:right, txt:[o:up]]}".len);
 }
 
 test "serializeStyleMinimal folds an inherited base into the saved line" {

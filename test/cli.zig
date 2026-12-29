@@ -27,6 +27,200 @@ fn pngRegionHasBlueInk(png: []const u8, x0: u32, y0: u32, x1: u32, y1: u32) !boo
     return false;
 }
 
+fn pngRegionHasRedInk(png: []const u8, x0: u32, y0: u32, x1: u32, y1: u32) !bool {
+    var img = try zigimg.Image.fromMemory(testing.allocator, png);
+    defer img.deinit(testing.allocator);
+    if (img.pixelFormat() != .rgba32) try img.convert(testing.allocator, .rgba32);
+    var y = y0;
+    while (y < y1 and y < img.height) : (y += 1) {
+        var x = x0;
+        while (x < x1 and x < img.width) : (x += 1) {
+            const px = img.pixels.rgba32[y * img.width + x];
+            if (px.r > 150 and px.g < 80 and px.b < 80) return true;
+        }
+    }
+    return false;
+}
+
+fn pngIsFrameGrey(px: zigimg.color.Rgba32) bool {
+    const r: i32 = px.r;
+    const g: i32 = px.g;
+    const b: i32 = px.b;
+    return @abs(r - g) <= 2 and @abs(g - b) <= 2 and r >= 120 and r <= 235;
+}
+
+fn pngRedInkInsideGreyFrame(png: []const u8) !bool {
+    var img = try zigimg.Image.fromMemory(testing.allocator, png);
+    defer img.deinit(testing.allocator);
+    if (img.pixelFormat() != .rgba32) try img.convert(testing.allocator, .rgba32);
+    const w: u32 = @intCast(img.width);
+    const h: u32 = @intCast(img.height);
+    var min_x: u32 = w;
+    var min_y: u32 = h;
+    var max_x: u32 = 0;
+    var max_y: u32 = 0;
+    var red_count: usize = 0;
+    for (0..h) |y| {
+        for (0..w) |x| {
+            const px = img.pixels.rgba32[y * img.width + x];
+            if (px.r > 150 and px.g < 80 and px.b < 80) {
+                red_count += 1;
+                min_x = @min(min_x, @as(u32, @intCast(x)));
+                min_y = @min(min_y, @as(u32, @intCast(y)));
+                max_x = @max(max_x, @as(u32, @intCast(x)));
+                max_y = @max(max_y, @as(u32, @intCast(y)));
+            }
+        }
+    }
+    if (red_count == 0) return false;
+    const mid_x = (min_x + max_x) / 2;
+    const mid_y = (min_y + max_y) / 2;
+
+    var top_found = false;
+    var y: u32 = min_y -| 30;
+    while (y < min_y -| 1) : (y += 1) {
+        var ok = true;
+        var x: u32 = mid_x -| 6;
+        while (x < mid_x + 7) : (x += 1) {
+            if (!pngIsFrameGrey(img.pixels.rgba32[y * img.width + x])) ok = false;
+        }
+        if (ok) top_found = true;
+    }
+    var bot_found = false;
+    y = max_y + 2;
+    while (y < @min(h, max_y + 31)) : (y += 1) {
+        var ok = true;
+        var x: u32 = mid_x -| 6;
+        while (x < mid_x + 7) : (x += 1) {
+            if (!pngIsFrameGrey(img.pixels.rgba32[y * img.width + x])) ok = false;
+        }
+        if (ok) bot_found = true;
+    }
+    var left_found = false;
+    var x: u32 = min_x -| 40;
+    while (x < min_x -| 1) : (x += 1) {
+        var ok = true;
+        y = mid_y -| 5;
+        while (y < @min(h, mid_y + 6)) : (y += 1) {
+            if (!pngIsFrameGrey(img.pixels.rgba32[y * img.width + x])) ok = false;
+        }
+        if (ok) left_found = true;
+    }
+    var right_found = false;
+    x = max_x + 2;
+    while (x < @min(w, max_x + 41)) : (x += 1) {
+        var ok = true;
+        y = mid_y -| 5;
+        while (y < @min(h, mid_y + 6)) : (y += 1) {
+            if (!pngIsFrameGrey(img.pixels.rgba32[y * img.width + x])) ok = false;
+        }
+        if (ok) right_found = true;
+    }
+    return top_found and bot_found and left_found and right_found;
+}
+
+const RedAxisSpans = struct { count: usize, centers: [32]u32 };
+
+/// Projects red label pixels onto the legend's stack axis (y for vertical
+/// legends, x for horizontal ones) and returns the centers of the separated
+/// runs. Runs closer than 8 px are merged so multi-character labels count as
+/// one, while distinct labels stay separate when boxes are big enough.
+fn redInkSpansOnAxis(png: *const LoadedPng, vertical: bool) RedAxisSpans {
+    const limit: usize = if (vertical) png.img.height else png.img.width;
+    var occupied: [4096]bool = @splat(false);
+    for (0..png.img.height) |y| {
+        for (0..png.img.width) |x| {
+            const px = png.at(@intCast(x), @intCast(y));
+            if (px.r > 150 and px.g < 80 and px.b < 80) {
+                const idx: usize = if (vertical) y else x;
+                if (idx < occupied.len) occupied[idx] = true;
+            }
+        }
+    }
+    var spans: RedAxisSpans = .{ .count = 0, .centers = @splat(0) };
+    var i: usize = 0;
+    while (i < @min(limit, occupied.len)) {
+        if (!occupied[i]) {
+            i += 1;
+            continue;
+        }
+        var run_end = i;
+        var j = i + 1;
+        while (j < @min(limit, occupied.len)) : (j += 1) {
+            if (occupied[j]) {
+                if (j - run_end > 8) break;
+                run_end = j;
+            }
+        }
+        if (spans.count < spans.centers.len) {
+            spans.centers[spans.count] = @intCast((i + run_end) / 2);
+            spans.count += 1;
+        }
+        i = run_end + 1;
+    }
+    return spans;
+}
+
+const LoadedPng = struct {
+    img: zigimg.Image,
+    raw: []u8,
+
+    fn deinit(self: *LoadedPng) void {
+        self.img.deinit(testing.allocator);
+        testing.allocator.free(self.raw);
+    }
+
+    fn at(self: *const LoadedPng, x: u32, y: u32) zigimg.color.Rgba32 {
+        return self.img.pixels.rgba32[y * self.img.width + x];
+    }
+
+    fn firstBlueAtRow(self: *const LoadedPng, y: u32) ?u32 {
+        var x: u32 = 0;
+        while (x < self.img.width) : (x += 1) {
+            const px = self.at(x, y);
+            if (px.b > 200 and px.r < 160 and px.g < 160) return x;
+        }
+        return null;
+    }
+
+    fn lastBlueAtRow(self: *const LoadedPng, y: u32) ?u32 {
+        var x: u32 = @intCast(self.img.width);
+        while (x > 0) {
+            x -= 1;
+            const px = self.at(x, y);
+            if (px.b > 200 and px.r < 160 and px.g < 160) return x;
+        }
+        return null;
+    }
+
+    fn firstBlueAtCol(self: *const LoadedPng, x: u32) ?u32 {
+        var y: u32 = 0;
+        while (y < self.img.height) : (y += 1) {
+            const px = self.at(x, y);
+            if (px.b > 200 and px.r < 160 and px.g < 160) return y;
+        }
+        return null;
+    }
+
+    fn lastBlueAtCol(self: *const LoadedPng, x: u32) ?u32 {
+        var y: u32 = @intCast(self.img.height);
+        while (y > 0) {
+            y -= 1;
+            const px = self.at(x, y);
+            if (px.b > 200 and px.r < 160 and px.g < 160) return y;
+        }
+        return null;
+    }
+};
+
+fn loadPngFile(path: []const u8) !LoadedPng {
+    const raw = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, path, testing.allocator, .limited(1 << 20));
+    errdefer testing.allocator.free(raw);
+    var img = try zigimg.Image.fromMemory(testing.allocator, raw);
+    if (img.pixelFormat() != .rgba32) try img.convert(testing.allocator, .rgba32);
+    return .{ .img = img, .raw = raw };
+}
+
 fn cleanupOutputFiles() void {
     var n: u32 = 0;
     while (true) : (n += 1) {
@@ -1907,7 +2101,13 @@ test "zsat draw m2d style --help" {
     try testing.expect(std.mem.containsAtLeast(u8, result.stdout, 1, "line:none"));
     try testing.expect(std.mem.containsAtLeast(u8, result.stdout, 1, "txt:[c:COLOR, s:SIZE"));
     try testing.expect(std.mem.containsAtLeast(u8, result.stdout, 1, "txt:none"));
-    // Matrix style help documents fill, cell border line, value text, and defaults.
+    try testing.expect(std.mem.containsAtLeast(u8, result.stdout, 1, "legend:["));
+    try testing.expect(std.mem.containsAtLeast(u8, result.stdout, 1, "legend:none"));
+    try testing.expect(std.mem.containsAtLeast(u8, result.stdout, 1, "left|right|up|down"));
+    try testing.expect(std.mem.containsAtLeast(u8, result.stdout, 1, "w:N"));
+    try testing.expect(std.mem.containsAtLeast(u8, result.stdout, 1, "s:N"));
+    try testing.expect(std.mem.containsAtLeast(u8, result.stdout, 1, "opacity:N"));
+    // Matrix style help documents fill, cell border line, value text, legend, and defaults.
 }
 
 test "zsat draw objects --help lists m2d" {
@@ -1929,7 +2129,7 @@ test "zsat draw m2d implicit datum and debug" {
 
     try testing.expectEqual(@as(u8, 0), result.code);
     try testing.expect(std.mem.containsAtLeast(u8, result.stdout, 1, "2 2 $ 0 1 2 3"));
-    try testing.expect(std.mem.containsAtLeast(u8, result.stdout, 1, "e0:{m2d xy fixed last [line:[l:0, c: black, o: 100, e:none, j: none, d:none], fill:[c: black, n: 2], txt:none]}"));
+    try testing.expect(std.mem.containsAtLeast(u8, result.stdout, 1, "e0:{m2d xy fixed last [line:[s:0, c: black, o: 100, e:none, j: none, d:none], fill:[c: black, n: 2], txt:none, legend:none]}"));
 }
 
 test "zsat draw m2d explicit style bypasses outputs" {
@@ -1942,7 +2142,7 @@ test "zsat draw m2d explicit style bypasses outputs" {
     defer result.deinit();
 
     try testing.expectEqual(@as(u8, 0), result.code);
-    try testing.expect(std.mem.containsAtLeast(u8, result.stdout, 1, "e0:{m2d xy fixed last [line:[l:0, c: black, o: 100, e:none, j: none, d:none], fill:[c: red, n: 3], txt:none]}"));
+    try testing.expect(std.mem.containsAtLeast(u8, result.stdout, 1, "e0:{m2d xy fixed last [line:[s:0, c: black, o: 100, e:none, j: none, d:none], fill:[c: red, n: 3], txt:none, legend:none]}"));
     try testing.expect(std.mem.containsAtLeast(u8, result.stdout, 1, "(sh [[1,-1]])"));
 }
 
@@ -2008,7 +2208,7 @@ test "zsat draw m2d line draws cell borders" {
     const filename = "m2d_line_borders.png";
     defer std.Io.Dir.cwd().deleteFile(std.testing.io, filename) catch {};
     var result = try cmdtest.run(std.testing.io, .{
-        .argv = &[_][]const u8{ zsat_path, "draw", "--out", filename, "-s", "e0:{m2d fill:[c:red, n:3], line:[lO:2, c:blue]}" },
+        .argv = &[_][]const u8{ zsat_path, "draw", "--out", filename, "-s", "e0:{m2d fill:[c:red, n:3], line:[s:2, c:blue]}" },
         .stdin = "2 2 $ 0 5 10 15",
     });
     defer result.deinit();
@@ -2106,6 +2306,272 @@ test "zsat draw m2d tutorial example matches figure" {
     defer testing.allocator.free(expected_png);
 
     try testing.expectEqualSlices(u8, expected_png, actual_png);
+}
+
+test "zsat draw m2d legend debug and render" {
+    const filenames = [_][]const u8{ "m2d_legend_none.png", "m2d_legend_inner_txt.png", "m2d_legend_outer_txt.png" };
+    defer for (filenames) |f| std.Io.Dir.cwd().deleteFile(std.testing.io, f) catch {};
+    const stdin = "2 2 $ 0 5 10 15";
+
+    var no_legend = try cmdtest.run(std.testing.io, .{
+        .argv = &[_][]const u8{ zsat_path, "draw", "--out", filenames[0], "--debug", "-s", "e0:{m2d fill:[c:steelblue, n:4], legend:none}" },
+        .stdin = stdin,
+    });
+    defer no_legend.deinit();
+    try testing.expectEqual(@as(u8, 0), no_legend.code);
+    try testing.expect(std.mem.containsAtLeast(u8, no_legend.stdout, 1, "legend:none"));
+
+    var with_legend = try cmdtest.run(std.testing.io, .{
+        .argv = &[_][]const u8{ zsat_path, "draw", "--out", filenames[1], "--debug", "-s", "e0:{m2d fill:[c:steelblue, n:4], txt:[c:black, s:16], legend:[dx:20, dy:10, n:4, o:right, txt:[c:red, s:12, o:left, opacity:90], line:[s:1, c:black], border:[w:1, c:grey]]}" },
+        .stdin = stdin,
+    });
+    defer with_legend.deinit();
+    try testing.expectEqual(@as(u8, 0), with_legend.code);
+    try testing.expect(std.mem.containsAtLeast(u8, with_legend.stdout, 1, "legend:["));
+    try testing.expect(std.mem.containsAtLeast(u8, with_legend.stdout, 1, "o:right"));
+    try testing.expect(std.mem.containsAtLeast(u8, with_legend.stdout, 1, "o:left"));
+    try testing.expect(std.mem.containsAtLeast(u8, with_legend.stdout, 1, "line:[s:1,"));
+    try testing.expect(std.mem.containsAtLeast(u8, with_legend.stdout, 1, "border:[w:1,"));
+    try testing.expect(std.mem.indexOf(u8, with_legend.stdout, "lO:") == null);
+
+    var outer_legend = try cmdtest.run(std.testing.io, .{
+        .argv = &[_][]const u8{ zsat_path, "draw", "--out", filenames[2], "-s", "e0:{m2d fill:[c:steelblue, n:4], txt:[c:black, s:16], legend:[dx:20, dy:10, n:4, o:right, txt:[c:red, s:12, o:right], border:[w:1, c:grey]]}" },
+        .stdin = stdin,
+    });
+    defer outer_legend.deinit();
+    try testing.expectEqual(@as(u8, 0), outer_legend.code);
+
+    const a_png = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, filenames[0], testing.allocator, .limited(1 << 20));
+    defer testing.allocator.free(a_png);
+    const b_png = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, filenames[1], testing.allocator, .limited(1 << 20));
+    defer testing.allocator.free(b_png);
+    const c_png = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, filenames[2], testing.allocator, .limited(1 << 20));
+    defer testing.allocator.free(c_png);
+    try testing.expect(!std.mem.eql(u8, a_png, b_png));
+    try testing.expect(!std.mem.eql(u8, b_png, c_png));
+
+    // Legend bucket values are drawn inside the legend border frame even with
+    // matrix txt on and without explicit min/max; `o:left` puts them to the left
+    // of the boxes and `o:right` to the right of the boxes.
+    try testing.expect(try pngRegionHasRedInk(b_png, 594, 276, 610, 322));
+    try testing.expect(!try pngRegionHasRedInk(b_png, 581, 240, 589, 360));
+    try testing.expect(try pngRedInkInsideGreyFrame(b_png));
+    try testing.expect(try pngRegionHasRedInk(c_png, 618, 276, 633, 322));
+    try testing.expect(!try pngRegionHasRedInk(c_png, 639, 240, 660, 360));
+    try testing.expect(try pngRedInkInsideGreyFrame(c_png));
+}
+
+test "zsat draw m2d legend bucket middle and boundary values" {
+    // Each case names the expected label centers relative to the matrix
+    // center along the legend's stack axis. Middle mode: one value in the
+    // middle of each bucket (min at bottom/left, max at top/right).
+    // Boundary mode: values on the n+1 bucket borders.
+    const cases = [_]struct {
+        name: []const u8,
+        stdin: []const u8,
+        legend_body: []const u8,
+        vertical: bool,
+        expected: []const i32,
+    }{
+        .{
+            .name = "mid_v",
+            .stdin = "1 3 $ 0 1 2",
+            .legend_body = "dx:20, dy:30, n:3, o:right, txt:[c:red, s:12], border:[w:1, c:grey]",
+            .vertical = true,
+            .expected = &[_]i32{ -30, 0, 30 },
+        },
+        .{
+            .name = "bnd_v",
+            .stdin = "1 4 $ 0 1 2 3",
+            .legend_body = "dx:20, dy:30, n:3, o:right, txt:[c:red, s:12], border:[w:1, c:grey]",
+            .vertical = true,
+            .expected = &[_]i32{ -45, -15, 15, 45 },
+        },
+        .{
+            .name = "mid_h",
+            .stdin = "1 3 $ 0 1 2",
+            .legend_body = "dx:40, dy:20, n:3, o:up, txt:[c:red, s:12], border:[w:1, c:grey]",
+            .vertical = false,
+            .expected = &[_]i32{ -40, 0, 40 },
+        },
+        .{
+            .name = "bnd_h",
+            .stdin = "2 2 $ 0 5 10 15",
+            .legend_body = "dx:60, dy:20, n:2, o:down, txt:[c:red, s:12], border:[w:1, c:grey]",
+            .vertical = false,
+            .expected = &[_]i32{ -60, 0, 60 },
+        },
+    };
+    for (cases) |c| {
+        const file = try std.fmt.allocPrint(testing.allocator, "m2d_leg_values_{s}.png", .{c.name});
+        defer testing.allocator.free(file);
+        defer std.Io.Dir.cwd().deleteFile(std.testing.io, file) catch {};
+        const style = try std.fmt.allocPrint(testing.allocator, "e0:{{m2d fill:[c:steelblue, n:3], line:[s:1, c:blue], legend:[{s}]}}", .{c.legend_body});
+        defer testing.allocator.free(style);
+        var result = try cmdtest.run(std.testing.io, .{
+            .argv = &[_][]const u8{ zsat_path, "draw", "--out", file, "-s", style },
+            .stdin = c.stdin,
+        });
+        defer result.deinit();
+        try testing.expectEqual(@as(u8, 0), result.code);
+
+        var png = try loadPngFile(file);
+        defer png.deinit();
+        // Matrix center from the blue matrix border lines.
+        const mid: i32 = if (c.vertical)
+            @intCast((png.firstBlueAtCol(300).? + png.lastBlueAtCol(300).?) / 2)
+        else
+            @intCast((png.firstBlueAtRow(300).? + png.lastBlueAtRow(300).?) / 2);
+        const spans = redInkSpansOnAxis(&png, c.vertical);
+        try testing.expectEqual(c.expected.len, spans.count);
+        for (c.expected, 0..) |offset, k| {
+            const center: i32 = @intCast(spans.centers[k]);
+            try testing.expect(@abs(center - (mid + offset)) <= 4);
+        }
+        try testing.expect(try pngRedInkInsideGreyFrame(png.raw));
+    }
+}
+
+test "zsat draw m2d legend values are inside border for all orientations" {
+    const cases = [_]struct { name: []const u8, legend_body: []const u8, has_border: bool }{
+        .{ .name = "l_default", .legend_body = "o:left, txt:[c:red, s:12], border:[w:2, c:grey]", .has_border = true },
+        .{ .name = "l_inner", .legend_body = "o:left, txt:[c:red, s:12, o:right], border:[w:2, c:grey]", .has_border = true },
+        .{ .name = "r_default", .legend_body = "o:right, txt:[c:red, s:12], border:[w:2, c:grey]", .has_border = true },
+        .{ .name = "r_inner", .legend_body = "o:right, txt:[c:red, s:12, o:left], border:[w:2, c:grey]", .has_border = true },
+        .{ .name = "u_default", .legend_body = "o:up, txt:[c:red, s:12], border:[w:2, c:grey]", .has_border = true },
+        .{ .name = "u_inner", .legend_body = "o:up, txt:[c:red, s:12, o:down], border:[w:2, c:grey]", .has_border = true },
+        .{ .name = "d_default", .legend_body = "o:down, txt:[c:red, s:12], border:[w:2, c:grey]", .has_border = true },
+        .{ .name = "d_inner", .legend_body = "o:down, txt:[c:red, s:12, o:up], border:[w:2, c:grey]", .has_border = true },
+        .{ .name = "r_tall_txt", .legend_body = "o:right, txt:[c:red, s:24], border:[w:2, c:grey]", .has_border = true },
+        .{ .name = "r_no_border", .legend_body = "o:right, txt:[c:red, s:12]", .has_border = false },
+    };
+    for (cases) |c| {
+        const file = try std.fmt.allocPrint(testing.allocator, "m2d_leg_in_border_{s}.png", .{c.name});
+        defer testing.allocator.free(file);
+        defer std.Io.Dir.cwd().deleteFile(std.testing.io, file) catch {};
+        const style = try std.fmt.allocPrint(testing.allocator, "e0:{{m2d fill:[c:steelblue, n:4], legend:[dx:20, dy:6, n:4, {s}]}}", .{c.legend_body});
+        defer testing.allocator.free(style);
+        var result = try cmdtest.run(std.testing.io, .{
+            .argv = &[_][]const u8{ zsat_path, "draw", "--out", file, "-s", style },
+            .stdin = "2 2 $ 0 5 10 15",
+        });
+        defer result.deinit();
+        try testing.expectEqual(@as(u8, 0), result.code);
+
+        const png = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, file, testing.allocator, .limited(1 << 20));
+        defer testing.allocator.free(png);
+        try testing.expect(try pngRegionHasRedInk(png, 0, 0, 1000, 1000));
+        try testing.expectEqual(c.has_border, try pngRedInkInsideGreyFrame(png));
+    }
+}
+
+test "zsat draw m2d legend keeps matrix plot size constant" {
+    const filenames = [_][]const u8{
+        "m2d_fixed_base.png",
+        "m2d_fixed_r_small.png",
+        "m2d_fixed_r_big.png",
+        "m2d_fixed_left.png",
+        "m2d_fixed_up.png",
+        "m2d_fixed_p800_base.png",
+        "m2d_fixed_p800_leg.png",
+    };
+    defer for (filenames) |f| std.Io.Dir.cwd().deleteFile(std.testing.io, f) catch {};
+    const stdin = "2 2 $ 0 5 10 15";
+    const base_style = "e0:{m2d fill:[c:red, n:3], line:[s:1, c:blue]}";
+    const base_prefix = "e0:{m2d fill:[c:red, n:3], line:[s:1, c:blue], ";
+
+    var r_small_style: [256]u8 = undefined;
+    const r_small_s = try std.fmt.bufPrint(&r_small_style, "{s}legend:[dx:20, dy:10, n:3, o:right, border:[w:1, c:grey], txt:[c:black, s:12]]}}", .{base_prefix});
+    var r_big_style: [256]u8 = undefined;
+    const r_big_s = try std.fmt.bufPrint(&r_big_style, "{s}legend:[dx:60, dy:30, n:6, o:right, border:[w:5, c:grey], txt:[c:black, s:20, o:right]]}}", .{base_prefix});
+    var left_style: [256]u8 = undefined;
+    const left_s = try std.fmt.bufPrint(&left_style, "{s}legend:[dx:40, dy:20, n:5, o:left, border:[w:2, c:grey], txt:[c:black, s:14]]}}", .{base_prefix});
+    var up_style: [256]u8 = undefined;
+    const up_s = try std.fmt.bufPrint(&up_style, "{s}legend:[dx:30, dy:20, n:4, o:up, border:[w:2, c:grey], txt:[c:black, s:14]]}}", .{base_prefix});
+    const p800_leg_s = "e0:{m2d fill:[c:red, n:3], line:[s:1, c:blue], legend:[dx:80, dy:20, n:8, o:right, border:[w:4, c:grey], txt:[c:black, s:16]]}";
+
+    const runs = [_]struct { file: []const u8, style: []const u8, pane: bool }{
+        .{ .file = filenames[0], .style = base_style, .pane = false },
+        .{ .file = filenames[1], .style = r_small_s, .pane = false },
+        .{ .file = filenames[2], .style = r_big_s, .pane = false },
+        .{ .file = filenames[3], .style = left_s, .pane = false },
+        .{ .file = filenames[4], .style = up_s, .pane = false },
+        .{ .file = filenames[5], .style = base_style, .pane = true },
+        .{ .file = filenames[6], .style = p800_leg_s, .pane = true },
+    };
+    for (runs) |r| {
+        var result = if (r.pane)
+            try cmdtest.run(std.testing.io, .{ .argv = &[_][]const u8{ zsat_path, "draw", "--out", r.file, "-s", r.style, "-p", "p0:{size: 800x500}" }, .stdin = stdin })
+        else
+            try cmdtest.run(std.testing.io, .{ .argv = &[_][]const u8{ zsat_path, "draw", "--out", r.file, "-s", r.style }, .stdin = stdin });
+        defer result.deinit();
+        try testing.expectEqual(@as(u8, 0), result.code);
+    }
+
+    var base = try loadPngFile(filenames[0]);
+    defer base.deinit();
+    var r_small = try loadPngFile(filenames[1]);
+    defer r_small.deinit();
+    var r_big = try loadPngFile(filenames[2]);
+    defer r_big.deinit();
+    var left = try loadPngFile(filenames[3]);
+    defer left.deinit();
+    var up = try loadPngFile(filenames[4]);
+    defer up.deinit();
+    var p800_base = try loadPngFile(filenames[5]);
+    defer p800_base.deinit();
+    var p800_leg = try loadPngFile(filenames[6]);
+    defer p800_leg.deinit();
+
+    // Canvas grows outside the pane on the legend side instead of shrinking matrix.
+    try testing.expectEqual(@as(usize, 600), base.img.width);
+    try testing.expectEqual(@as(usize, 600), base.img.height);
+    try testing.expectEqual(@as(usize, 600), r_small.img.height);
+    try testing.expectEqual(@as(usize, 600), r_big.img.height);
+    try testing.expect(r_small.img.width > 600);
+    try testing.expect(r_big.img.width > r_small.img.width);
+    try testing.expectEqual(@as(usize, 600), left.img.height);
+    try testing.expect(left.img.width > 600);
+    try testing.expectEqual(@as(usize, 600), up.img.width);
+    try testing.expect(up.img.height > 600);
+
+    // Right-side legend: matrix pixels in [20, 580] match legend:none exactly.
+    var y: u32 = 20;
+    while (y < 580) : (y += 5) {
+        var x: u32 = 20;
+        while (x < 580) : (x += 5) {
+            try testing.expectEqual(base.at(x, y), r_small.at(x, y));
+            try testing.expectEqual(base.at(x, y), r_big.at(x, y));
+        }
+    }
+    const white = zigimg.color.Rgba32{ .r = 255, .g = 255, .b = 255, .a = 255 };
+    try testing.expectEqual(white, r_small.at(585, 500));
+    try testing.expectEqual(white, r_big.at(585, 500));
+
+    // Left- and up-side legends shift matrix on the larger canvas but keep its size.
+    const base_x0 = base.firstBlueAtRow(150).?;
+    const base_x1 = base.lastBlueAtRow(150).?;
+    const base_y0 = base.firstBlueAtCol(150).?;
+    const base_y1 = base.lastBlueAtCol(150).?;
+    try testing.expect(base_x1 - base_x0 >= 559 and base_x1 - base_x0 <= 561);
+    try testing.expect(base_y1 - base_y0 >= 559 and base_y1 - base_y0 <= 561);
+    try testing.expectEqual(base_x1 - base_x0, left.lastBlueAtRow(150).? - left.firstBlueAtRow(150).?);
+    try testing.expectEqual(base_x1 - base_x0, up.lastBlueAtRow(150).? - up.firstBlueAtRow(150).?);
+    try testing.expectEqual(base_y1 - base_y0, left.lastBlueAtCol(150).? - left.firstBlueAtCol(150).?);
+    try testing.expectEqual(base_y1 - base_y0, up.lastBlueAtCol(150).? - up.firstBlueAtCol(150).?);
+
+    // Explicit pane size: matrix matches the 800x500 pane without legend.
+    try testing.expectEqual(@as(usize, 800), p800_base.img.width);
+    try testing.expectEqual(@as(usize, 500), p800_base.img.height);
+    try testing.expectEqual(@as(usize, 500), p800_leg.img.height);
+    try testing.expect(p800_leg.img.width > 800);
+    var py: u32 = 20;
+    while (py < 480) : (py += 3) {
+        var px: u32 = 20;
+        while (px < 780) : (px += 3) {
+            try testing.expectEqual(p800_base.at(px, py), p800_leg.at(px, py));
+        }
+    }
 }
 
 test "zsat draw with poly2d style" {

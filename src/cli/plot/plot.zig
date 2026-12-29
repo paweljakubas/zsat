@@ -731,6 +731,439 @@ fn drawMatrix2d(context: *z2d.Context, io: std.Io, metrics: *text_metrics.Cache,
     }
 }
 
+const LegendOrientation = enum { left, right, up, down };
+
+const LegendLabel = struct {
+    /// Position along the box stack in local pixels (from the stack's origin
+    /// along its length: y for vertical legends, x for horizontal legends).
+    pos: f64,
+    text: []const u8,
+    ink: text_metrics.InkBox,
+};
+
+const LegendPlan = struct {
+    row_idx: usize,
+    orientation: LegendOrientation,
+    txt_location: LegendOrientation,
+    box_w: f64,
+    box_h: f64,
+    stack_w: f64,
+    stack_h: f64,
+    gap: f64,
+    label_gap: f64,
+    pad: f64,
+    show_labels: bool,
+    labels: []const LegendLabel,
+    label_color: colors.Rgb,
+    label_opacity: u8,
+    label_size: f64,
+    fill_rgb: colors.Rgb,
+    fill_num: u8,
+    range_min: f32,
+    range_max: f32,
+    stroke: LineStyle,
+    border: LineStyle,
+};
+
+fn m2dLegendOfRow(styles: anytype, mappings: anytype, row_idx: usize) ?@TypeOf(styles[0].styleValue.attributes.?.legend.?) {
+    const idx = styleIndexForRow(mappings, row_idx);
+    if (idx >= styles.len) return null;
+    const attrs = styles[idx].styleValue.attributes orelse return null;
+    const legend = attrs.legend orelse return null;
+    if (!legend.enabled) return null;
+    return legend;
+}
+
+fn matrix2dOfRow(input_data: anytype, row_idx: usize) ?@TypeOf(input_data.input[0].row[0].matrix2d) {
+    if (row_idx >= input_data.input.len) return null;
+    for (input_data.input[row_idx].row) |elem| switch (elem) {
+        .matrix2d => |m| return m,
+        else => {},
+    };
+    return null;
+}
+
+fn legendUsesMiddleLabels(alloc: std.mem.Allocator, values: []const f32, min_val: f64, max_val: f64, n: usize) !bool {
+    if (values.len == 0 or n == 0) return true;
+
+    const uniq = try alloc.alloc(f32, values.len);
+    defer alloc.free(uniq);
+    var uniq_len: usize = 0;
+    outer: for (values) |v| {
+        for (uniq[0..uniq_len]) |seen| {
+            if (seen == v) continue :outer;
+        }
+        uniq[uniq_len] = v;
+        uniq_len += 1;
+    }
+    // insertion sort (small n in practice; avoids std sort API differences)
+    var i: usize = 1;
+    while (i < uniq_len) : (i += 1) {
+        const key = uniq[i];
+        var j: usize = i;
+        while (j > 0 and uniq[j - 1] > key) : (j -= 1) {
+            uniq[j] = uniq[j - 1];
+        }
+        uniq[j] = key;
+    }
+
+    const counts = try alloc.alloc(usize, n);
+    defer alloc.free(counts);
+    @memset(counts, 0);
+    const range_min: f32 = @floatCast(min_val);
+    const range_max: f32 = @floatCast(max_val);
+    for (uniq[0..uniq_len]) |v| {
+        const bucket = colors.matrixBucket(v, range_min, range_max, @intCast(n));
+        if (bucket >= counts.len) continue;
+        counts[bucket] += 1;
+        if (counts[bucket] > 1) return false;
+    }
+    return true;
+}
+
+fn resolveLegendLine(context: *z2d.Context, matrix_attrs: anytype, legend_line: anytype, inherit_base: bool, height: i32, pixel_scale: f64) !LineStyle {
+    const base_attrs = if (inherit_base) matrix_attrs else null;
+    const ll = legend_line orelse {
+        if (base_attrs) |a| {
+            return resolveLineAttrs(context, a.lineWidth, a.lineColor, a.lineOpacity, a.lineDashing, a.lineCap, a.lineJoin, height, pixel_scale);
+        }
+        context.setDashes(&.{});
+        context.setDashOffset(0);
+        return LineStyle{
+            .width = 0,
+            .r = 0,
+            .g = 0,
+            .b = 0,
+            .a = 0,
+            .cap_mode = .butt,
+            .join_mode = .miter,
+        };
+    };
+    const base_lw = if (base_attrs) |a| a.lineWidth else null;
+    const base_lc = if (base_attrs) |a| a.lineColor else null;
+    const base_lo = if (base_attrs) |a| a.lineOpacity else null;
+    const base_ld = if (base_attrs) |a| a.lineDashing else null;
+    const base_le = if (base_attrs) |a| a.lineCap else null;
+    const base_lj = if (base_attrs) |a| a.lineJoin else null;
+    const default_lw_value: u16 = if (inherit_base) 0 else 1;
+    const lw = ll.lineWidth orelse base_lw orelse @as(@TypeOf(ll.lineWidth.?), .{ .reference = .output, .value = default_lw_value });
+    const lc = ll.lineColor orelse base_lc orelse @as(@TypeOf(ll.lineColor.?), .{ .value = .black });
+    const lo = ll.lineOpacity orelse base_lo orelse @as(@TypeOf(ll.lineOpacity.?), .{ .value = 100 });
+    const ld = ll.lineDashing orelse base_ld;
+    const le = ll.lineCap orelse base_le orelse @as(@TypeOf(ll.lineCap.?), .{ .value = .none });
+    const lj = ll.lineJoin orelse base_lj orelse @as(@TypeOf(ll.lineJoin.?), .{ .value = .none });
+    return resolveLineAttrs(context, @as(?@TypeOf(lw), lw), @as(?@TypeOf(lc), lc), @as(?@TypeOf(lo), lo), ld, @as(?@TypeOf(le), le), @as(?@TypeOf(lj), lj), height, pixel_scale);
+}
+
+fn chooseActiveFont(parsed_data: anytype) []const u8 {
+    var active_font: []const u8 = text_metrics.default_font_path;
+    if (@hasField(@TypeOf(parsed_data), "textOverlays") and parsed_data.textOverlays.len > 0) {
+        if (!std.mem.eql(u8, parsed_data.textOverlays[0].font, "default")) active_font = parsed_data.textOverlays[0].font;
+    }
+    for (parsed_data.inputs.input, 0..) |_, row_idx| {
+        if (!isM2dStyle(parsed_data.styles, parsed_data.datum.mappings, row_idx)) continue;
+        if (m2dTxtOfRow(parsed_data.styles, parsed_data.datum.mappings, row_idx)) |txt| {
+            if (txt.font) |f| {
+                if (!std.mem.eql(u8, f, "default")) active_font = f;
+            }
+        }
+        if (m2dLegendOfRow(parsed_data.styles, parsed_data.datum.mappings, row_idx)) |legend| {
+            if (legend.txt) |t| {
+                if (t.font) |f| {
+                    if (!std.mem.eql(u8, f, "default")) active_font = f;
+                }
+            }
+        }
+    }
+    return active_font;
+}
+
+fn legendNeedsFont(parsed_data: anytype) bool {
+    for (parsed_data.inputs.input, 0..) |_, row_idx| {
+        if (!isM2dStyle(parsed_data.styles, parsed_data.datum.mappings, row_idx)) continue;
+        if (m2dTxtOfRow(parsed_data.styles, parsed_data.datum.mappings, row_idx)) |_| return true;
+        if (m2dLegendOfRow(parsed_data.styles, parsed_data.datum.mappings, row_idx)) |legend| {
+            if (legend.txt) |t| {
+                if (t.enabled != false) return true;
+            }
+        }
+    }
+    return false;
+}
+
+fn formatLegendValue(alloc: std.mem.Allocator, value: f64) ![]const u8 {
+    if (!std.math.isFinite(value)) return std.fmt.allocPrint(alloc, "{d}", .{value});
+    const nearest_int = @round(value);
+    if (@abs(value - nearest_int) < 1e-9 and @abs(nearest_int) < 1e15) {
+        return std.fmt.allocPrint(alloc, "{d}", .{@as(i64, @intFromFloat(nearest_int))});
+    }
+    const raw = try std.fmt.allocPrint(alloc, "{d:.4}", .{value});
+    defer alloc.free(raw);
+    var end = raw.len;
+    while (end > 0 and raw[end - 1] == '0') : (end -= 1) {}
+    if (end > 0 and raw[end - 1] == '.') end -= 1;
+    if (end == 0 or (end == 1 and raw[0] == '-')) return alloc.dupe(u8, "0");
+    if (end == 2 and raw[0] == '-' and raw[1] == '0') return alloc.dupe(u8, "0");
+    return alloc.dupe(u8, raw[0..end]);
+}
+
+fn buildLegendPlan(context: *z2d.Context, io: std.Io, metrics: *text_metrics.Cache, alloc: std.mem.Allocator, parsed_data: anytype, input_data: anytype, height: i32, pixel_scale: f64, active_font: []const u8) !?LegendPlan {
+    for (input_data.input, 0..) |_, row_idx| {
+        if (!isM2dStyle(parsed_data.styles, parsed_data.datum.mappings, row_idx)) continue;
+        const legend = m2dLegendOfRow(parsed_data.styles, parsed_data.datum.mappings, row_idx) orelse continue;
+        const m = matrix2dOfRow(input_data, row_idx) orelse continue;
+        const range = colors.matrixMinMax(m.values) orelse continue;
+
+        const style_idx = styleIndexForRow(parsed_data.datum.mappings, row_idx);
+        const attrs = if (style_idx < parsed_data.styles.len) parsed_data.styles[style_idx].styleValue.attributes else null;
+        var rgb: colors.Rgb = .{ .r = 0, .g = 0, .b = 0 };
+        var fill_num: u8 = 2;
+        if (attrs) |a| {
+            if (a.fillColor) |fc| rgb = colorNameToRGB(fc.value);
+            if (a.fillNum) |fn_| fill_num = fn_.value;
+        }
+
+        const n: usize = @max(@as(usize, 2), legend.n orelse fill_num);
+        const dx = @as(f64, @floatFromInt(legend.dx orelse 20)) * pixel_scale;
+        const dy = @as(f64, @floatFromInt(legend.dy orelse 16)) * pixel_scale;
+        const orientation: LegendOrientation = switch (legend.orientation orelse .right) {
+            .left => .left,
+            .right => .right,
+            .up => .up,
+            .down => .down,
+        };
+        const is_vertical = orientation == .left or orientation == .right;
+        const stack_w = if (is_vertical) dx else @as(f64, @floatFromInt(n)) * dx;
+        const stack_h = if (is_vertical) @as(f64, @floatFromInt(n)) * dy else dy;
+        const stroke = try resolveLegendLine(context, attrs, legend.line, true, height, pixel_scale);
+        const border = try resolveLegendLine(context, attrs, legend.border, false, height, pixel_scale);
+        const pad = stroke.width * 0.5 + border.width * 0.5 + 4.0 * pixel_scale;
+
+        const min_val = legend.min orelse @as(f64, range.min);
+        const max_val = legend.max orelse @as(f64, range.max);
+        const show_labels = legend.txt != null and legend.txt.?.enabled != false;
+        const txt = if (show_labels) legend.txt.? else null;
+        const default_txt_loc: LegendOrientation = switch (orientation) {
+            .left => .left,
+            .right => .right,
+            .up => .up,
+            .down => .down,
+        };
+        var txt_location = default_txt_loc;
+        if (txt) |t| {
+            if (t.location) |loc| {
+                const candidate: LegendOrientation = switch (loc) {
+                    .left => .left,
+                    .right => .right,
+                    .up => .up,
+                    .down => .down,
+                };
+                const fits = switch (orientation) {
+                    .left, .right => candidate == .left or candidate == .right,
+                    .up, .down => candidate == .up or candidate == .down,
+                };
+                if (fits) txt_location = candidate;
+            }
+        }
+        const label_color = if (txt) |t| colorNameToRGB(t.color orelse .black) else colors.Rgb{ .r = 0, .g = 0, .b = 0 };
+        const label_opacity: u8 = if (txt) |t| t.opacity orelse 100 else 100;
+        const label_size = @as(f64, @floatFromInt(if (txt) |t| t.size orelse 16 else 16)) * pixel_scale;
+
+        var labels: []const LegendLabel = &.{};
+        if (show_labels) {
+            const use_middle = try legendUsesMiddleLabels(alloc, m.values, min_val, max_val, n);
+            const count: usize = if (use_middle) n else n + 1;
+            var out = try alloc.alloc(LegendLabel, count);
+            for (0..count) |k| {
+                const value: f64 = if (count <= 1) min_val else if (k == 0) min_val else if (k == count - 1) max_val else min_val + @as(f64, @floatFromInt(k)) * (max_val - min_val) / @as(f64, @floatFromInt(count - 1));
+                const text = try formatLegendValue(alloc, value);
+                const ink = metrics.get(io, active_font, label_size, text, .{
+                    .x0 = 0,
+                    .x1 = label_size * 0.6 * @as(f64, @floatFromInt(text.len)),
+                    .y0 = 0,
+                    .y1 = label_size * 0.4,
+                });
+                const pos = if (is_vertical)
+                    (if (use_middle) stack_h - (@as(f64, @floatFromInt(k)) + 0.5) * dy else stack_h - @as(f64, @floatFromInt(k)) * dy)
+                else
+                    (if (use_middle) (@as(f64, @floatFromInt(k)) + 0.5) * dx else @as(f64, @floatFromInt(k)) * dx);
+                out[k] = .{ .pos = pos, .text = text, .ink = ink };
+            }
+            labels = out;
+        }
+
+        return LegendPlan{
+            .row_idx = row_idx,
+            .orientation = orientation,
+            .txt_location = txt_location,
+            .box_w = dx,
+            .box_h = dy,
+            .stack_w = stack_w,
+            .stack_h = stack_h,
+            .gap = 10.0 * pixel_scale,
+            .label_gap = 5.0 * pixel_scale,
+            .pad = pad,
+            .show_labels = show_labels,
+            .labels = labels,
+            .label_color = label_color,
+            .label_opacity = label_opacity,
+            .label_size = label_size,
+            .fill_rgb = rgb,
+            .fill_num = fill_num,
+            .range_min = range.min,
+            .range_max = range.max,
+            .stroke = stroke,
+            .border = border,
+        };
+    }
+    return null;
+}
+
+const LegendRect = struct { x0: f64, y0: f64, x1: f64, y1: f64 };
+
+const LegendLabelLayout = struct {
+    min_x: f64,
+    min_y: f64,
+    max_x: f64,
+    max_y: f64,
+    bounds: LegendRect,
+};
+
+fn legendLabelPoint(plan: LegendPlan, label: LegendLabel) struct { x: f64, y: f64 } {
+    const is_vertical = plan.orientation == .left or plan.orientation == .right;
+    const center = if (is_vertical) plan.box_w * 0.5 else label.pos;
+    const cross = if (is_vertical) label.pos else plan.box_h * 0.5;
+    return switch (plan.txt_location) {
+        .right => .{ .x = plan.stack_w + plan.label_gap - label.ink.x0, .y = cross - label.ink.midY() },
+        .left => .{ .x = -plan.label_gap - label.ink.x1, .y = cross - label.ink.midY() },
+        .down => .{ .x = center - label.ink.midX(), .y = plan.stack_h + plan.label_gap - label.ink.y0 },
+        .up => .{ .x = center - label.ink.midX(), .y = -plan.label_gap - label.ink.y1 },
+    };
+}
+
+fn legendContentBounds(plan: LegendPlan) LegendRect {
+    var b = LegendRect{ .x0 = 0, .y0 = 0, .x1 = plan.stack_w, .y1 = plan.stack_h };
+    if (!plan.show_labels) return b;
+    for (plan.labels) |label| {
+        const p = legendLabelPoint(plan, label);
+        b.x0 = @min(b.x0, p.x + label.ink.x0);
+        b.y0 = @min(b.y0, p.y + label.ink.y0);
+        b.x1 = @max(b.x1, p.x + label.ink.x1);
+        b.y1 = @max(b.y1, p.y + label.ink.y1);
+    }
+    return b;
+}
+
+const ReservedMargins = struct { left: f64, right: f64, top: f64, bottom: f64 };
+
+fn legendReservedMargins(plan: LegendPlan) ReservedMargins {
+    const cb = legendContentBounds(plan);
+    const frame_w = (cb.x1 - cb.x0) + 2.0 * plan.pad;
+    const frame_h = (cb.y1 - cb.y0) + 2.0 * plan.pad;
+    const side_extent = plan.gap + frame_w + plan.border.width;
+    const vert_extent = plan.gap + frame_h + plan.border.width;
+    return switch (plan.orientation) {
+        .right => .{ .left = 0, .right = side_extent, .top = 0, .bottom = 0 },
+        .left => .{ .left = side_extent, .right = 0, .top = 0, .bottom = 0 },
+        .down => .{ .left = 0, .right = 0, .top = 0, .bottom = vert_extent },
+        .up => .{ .left = 0, .right = 0, .top = vert_extent, .bottom = 0 },
+    };
+}
+
+fn strokeLegendRect(context: *z2d.Context, ls: LineStyle, x0: f64, y0: f64, x1: f64, y1: f64) !void {
+    if (ls.width <= 0) return;
+    context.setSourceToPixel(.{ .rgba = .{ .r = ls.r, .g = ls.g, .b = ls.b, .a = ls.a } });
+    context.setLineWidth(ls.width);
+    context.setLineCapMode(ls.cap_mode);
+    context.setLineJoinMode(ls.join_mode);
+    context.resetPath();
+    try context.moveTo(x0, y0);
+    try context.lineTo(x1, y0);
+    try context.lineTo(x1, y1);
+    try context.lineTo(x0, y1);
+    try context.closePath();
+    try context.stroke();
+}
+
+fn drawLegend(context: *z2d.Context, parsed_data: anytype, plan: LegendPlan, bounds: ValsRange, origin_x: f64, origin_y: f64, x_scale: f64, y_scale: f64, height: i32, pixel_scale: f64) !void {
+    const matrix_left = origin_x + @as(f64, bounds.x[0]) * x_scale;
+    const matrix_right = origin_x + @as(f64, bounds.x[1]) * x_scale;
+    const matrix_top = origin_y - @as(f64, bounds.y[1]) * y_scale;
+    const matrix_bottom = origin_y - @as(f64, bounds.y[0]) * y_scale;
+
+    const row_idx = plan.row_idx;
+    const legend = m2dLegendOfRow(parsed_data.styles, parsed_data.datum.mappings, row_idx) orelse return;
+    const style_idx = styleIndexForRow(parsed_data.datum.mappings, row_idx);
+    const attrs = if (style_idx < parsed_data.styles.len) parsed_data.styles[style_idx].styleValue.attributes else null;
+    const n: usize = @max(@as(usize, 2), legend.n orelse plan.fill_num);
+
+    const cb = legendContentBounds(plan);
+    const frame_w = (cb.x1 - cb.x0) + 2.0 * plan.pad;
+    const frame_h = (cb.y1 - cb.y0) + 2.0 * plan.pad;
+    var frame_x0: f64 = 0;
+    var frame_y0: f64 = 0;
+    switch (plan.orientation) {
+        .right => {
+            frame_x0 = matrix_right + plan.gap + plan.border.width * 0.5;
+            frame_y0 = (matrix_top + matrix_bottom) * 0.5 - frame_h * 0.5;
+        },
+        .left => {
+            frame_x0 = matrix_left - plan.gap - plan.border.width * 0.5 - frame_w;
+            frame_y0 = (matrix_top + matrix_bottom) * 0.5 - frame_h * 0.5;
+        },
+        .down => {
+            frame_x0 = (matrix_left + matrix_right) * 0.5 - frame_w * 0.5;
+            frame_y0 = matrix_bottom + plan.gap + plan.border.width * 0.5;
+        },
+        .up => {
+            frame_x0 = (matrix_left + matrix_right) * 0.5 - frame_w * 0.5;
+            frame_y0 = matrix_top - plan.gap - plan.border.width * 0.5 - frame_h;
+        },
+    }
+    const stack_x = frame_x0 + plan.pad - cb.x0;
+    const stack_y = frame_y0 + plan.pad - cb.y0;
+    const is_vertical = plan.orientation == .left or plan.orientation == .right;
+
+    for (0..n) |i| {
+        const opacity: u8 = @intCast(@as(u16, @intCast(i)) * 100 / (n - 1));
+        const rgba = try colors.premultiplyOpacity(plan.fill_rgb, opacity);
+        const bx = @round(if (is_vertical) stack_x else stack_x + @as(f64, @floatFromInt(i)) * plan.box_w);
+        const by = @round(if (is_vertical) stack_y + @as(f64, @floatFromInt(n - 1 - i)) * plan.box_h else stack_y);
+        const bx1 = @round(bx + plan.box_w);
+        const by1 = @round(by + plan.box_h);
+        if (opacity > 0) {
+            context.setSourceToPixel(.{ .rgba = .{ .r = rgba[0], .g = rgba[1], .b = rgba[2], .a = rgba[3] } });
+            context.resetPath();
+            try context.moveTo(bx, by);
+            try context.lineTo(bx1, by);
+            try context.lineTo(bx1, by1);
+            try context.lineTo(bx, by1);
+            try context.closePath();
+            try context.fill();
+        }
+        const box_stroke = try resolveLegendLine(context, attrs, legend.line, true, height, pixel_scale);
+        try strokeLegendRect(context, box_stroke, bx, by, bx1, by1);
+    }
+
+    const border = try resolveLegendLine(context, attrs, legend.border, false, height, pixel_scale);
+    try strokeLegendRect(context, border, @round(frame_x0), @round(frame_y0), @round(frame_x0 + frame_w), @round(frame_y0 + frame_h));
+
+    if (plan.show_labels) {
+        const alpha: u16 = @intCast(@as(u16, plan.label_opacity) * 255 / 100);
+        context.setSourceToPixel(.{ .rgba = .{
+            .r = @intCast(@as(u16, plan.label_color.r) * alpha / 255),
+            .g = @intCast(@as(u16, plan.label_color.g) * alpha / 255),
+            .b = @intCast(@as(u16, plan.label_color.b) * alpha / 255),
+            .a = @intCast(alpha),
+        } });
+        context.setFontSize(plan.label_size);
+        for (plan.labels) |label| {
+            const p = legendLabelPoint(plan, label);
+            context.showText(label.text, stack_x + p.x, stack_y + p.y) catch {};
+        }
+    }
+}
+
 fn styleIndexForRow(mappings: anytype, row_idx: usize) usize {
     var style_idx: usize = 0;
     for (mappings) |mapping| {
@@ -915,9 +1348,7 @@ fn computeBounds(styles: anytype, outputs: anytype, input_data: anytype, coord_o
 /// const style = try resolveStyle(&ctx, styles, mappings, 0, height, pixel_scale);
 /// // style.width, style.r/g/b/a, style.cap_mode, style.join_mode
 /// ```
-fn resolveStyle(context: *z2d.Context, styles: anytype, mappings: anytype, row_idx: usize, height: i32, pixel_scale: f64) !LineStyle {
-    const style_idx = styleIndexForRow(mappings, row_idx);
-
+fn resolveLineAttrs(context: *z2d.Context, line_width: anytype, line_color: anytype, line_opacity: anytype, line_dashing: anytype, line_cap: anytype, line_join: anytype, height: i32, pixel_scale: f64) !LineStyle {
     var ls = LineStyle{
         .width = 10.0 * pixel_scale,
         .r = 0,
@@ -928,90 +1359,104 @@ fn resolveStyle(context: *z2d.Context, styles: anytype, mappings: anytype, row_i
         .join_mode = .miter,
     };
 
-    if (style_idx < styles.len) {
-        const style = styles[style_idx];
-        if (style.styleValue.attributes) |attrs| {
-            if (attrs.lineWidth) |lw| {
-                switch (lw.reference) {
-                    .normalized => {
-                        const h2: f64 = @floatFromInt(height);
-                        const v: f64 = @floatFromInt(lw.value);
-                        ls.width = v * h2 / 1000.0;
-                    },
-                    .global => {
-                        const v: f64 = @floatFromInt(lw.value);
-                        ls.width = v / 10.0 * pixel_scale;
-                    },
-                    .output => {
-                        const v: f64 = @floatFromInt(lw.value);
-                        ls.width = v * pixel_scale;
-                    },
-                    .local => {
-                        const v: f64 = @floatFromInt(lw.value);
-                        ls.width = v / 10.0 * pixel_scale;
-                    },
-                }
-            }
-            if (attrs.lineColor) |lc| {
-                const rgb = colorNameToRGB(lc.value);
-                ls.r = rgb.r;
-                ls.g = rgb.g;
-                ls.b = rgb.b;
-            }
-            if (attrs.lineOpacity) |lo| {
-                const alpha: u16 = @intCast(@as(u16, lo.value) * 255 / 100);
-                ls.r = @intCast(@as(u16, ls.r) * alpha / 255);
-                ls.g = @intCast(@as(u16, ls.g) * alpha / 255);
-                ls.b = @intCast(@as(u16, ls.b) * alpha / 255);
-                ls.a = @intCast(alpha);
-            }
-
-            if (attrs.lineDashing) |ld| {
-                var dashes = try std.heap.page_allocator.alloc(f64, ld.onOff.len);
-                for (ld.onOff, 0..) |val, i| {
-                    const v: f64 = @floatFromInt(val);
-                    dashes[i] = switch (ld.reference) {
-                        .normalized => v * @as(f64, @floatFromInt(height)) / 1000.0,
-                        .global => v / 10.0 * pixel_scale,
-                        .output => v * pixel_scale,
-                        .local => v / 10.0 * pixel_scale,
-                    };
-                }
-                context.setDashes(dashes);
-                const offset_v: f64 = @floatFromInt(ld.offset);
-                const offset_px = switch (ld.reference) {
-                    .normalized => offset_v * @as(f64, @floatFromInt(height)) / 1000.0,
-                    .global => offset_v / 10.0 * pixel_scale,
-                    .output => offset_v * pixel_scale,
-                    .local => offset_v / 10.0 * pixel_scale,
-                };
-                context.setDashOffset(-offset_px);
-            } else {
-                context.setDashes(&.{});
-                context.setDashOffset(0);
-            }
-
-            if (attrs.lineCap) |cap| {
-                ls.cap_mode = switch (cap.value) {
-                    .none => .butt,
-                    .butt => .butt,
-                    .round => .round,
-                    .square => .square,
-                };
-            }
-
-            if (attrs.lineJoin) |join| {
-                ls.join_mode = switch (join.value) {
-                    .none => .miter,
-                    .miter => .miter,
-                    .round => .round,
-                    .bevel => .bevel,
-                };
-            }
+    if (line_width) |lw| {
+        switch (lw.reference) {
+            .normalized => {
+                const h2: f64 = @floatFromInt(height);
+                const v: f64 = @floatFromInt(lw.value);
+                ls.width = v * h2 / 1000.0;
+            },
+            .global => {
+                const v: f64 = @floatFromInt(lw.value);
+                ls.width = v / 10.0 * pixel_scale;
+            },
+            .output => {
+                const v: f64 = @floatFromInt(lw.value);
+                ls.width = v * pixel_scale;
+            },
+            .local => {
+                const v: f64 = @floatFromInt(lw.value);
+                ls.width = v / 10.0 * pixel_scale;
+            },
         }
+    }
+    if (line_color) |lc| {
+        const rgb = colorNameToRGB(lc.value);
+        ls.r = rgb.r;
+        ls.g = rgb.g;
+        ls.b = rgb.b;
+    }
+    if (line_opacity) |lo| {
+        const alpha: u16 = @intCast(@as(u16, lo.value) * 255 / 100);
+        ls.r = @intCast(@as(u16, ls.r) * alpha / 255);
+        ls.g = @intCast(@as(u16, ls.g) * alpha / 255);
+        ls.b = @intCast(@as(u16, ls.b) * alpha / 255);
+        ls.a = @intCast(alpha);
+    }
+
+    if (line_dashing) |ld| {
+        var dashes = try std.heap.page_allocator.alloc(f64, ld.onOff.len);
+        for (ld.onOff, 0..) |val, i| {
+            const v: f64 = @floatFromInt(val);
+            dashes[i] = switch (ld.reference) {
+                .normalized => v * @as(f64, @floatFromInt(height)) / 1000.0,
+                .global => v / 10.0 * pixel_scale,
+                .output => v * pixel_scale,
+                .local => v / 10.0 * pixel_scale,
+            };
+        }
+        context.setDashes(dashes);
+        const offset_v: f64 = @floatFromInt(ld.offset);
+        const offset_px = switch (ld.reference) {
+            .normalized => offset_v * @as(f64, @floatFromInt(height)) / 1000.0,
+            .global => offset_v / 10.0 * pixel_scale,
+            .output => offset_v * pixel_scale,
+            .local => offset_v / 10.0 * pixel_scale,
+        };
+        context.setDashOffset(-offset_px);
+    } else {
+        context.setDashes(&.{});
+        context.setDashOffset(0);
+    }
+
+    if (line_cap) |cap| {
+        ls.cap_mode = switch (cap.value) {
+            .none => .butt,
+            .butt => .butt,
+            .round => .round,
+            .square => .square,
+        };
+    }
+
+    if (line_join) |join| {
+        ls.join_mode = switch (join.value) {
+            .none => .miter,
+            .miter => .miter,
+            .round => .round,
+            .bevel => .bevel,
+        };
     }
 
     return ls;
+}
+
+fn resolveStyle(context: *z2d.Context, styles: anytype, mappings: anytype, row_idx: usize, height: i32, pixel_scale: f64) !LineStyle {
+    const style_idx = styleIndexForRow(mappings, row_idx);
+    const attrs = if (style_idx < styles.len) styles[style_idx].styleValue.attributes else null;
+    if (attrs) |a| {
+        return resolveLineAttrs(context, a.lineWidth, a.lineColor, a.lineOpacity, a.lineDashing, a.lineCap, a.lineJoin, height, pixel_scale);
+    }
+    context.setDashes(&.{});
+    context.setDashOffset(0);
+    return LineStyle{
+        .width = 10.0 * pixel_scale,
+        .r = 0,
+        .g = 0,
+        .b = 0,
+        .a = 255,
+        .cap_mode = .butt,
+        .join_mode = .miter,
+    };
 }
 
 /// Draws a polyline from an anchor point through all input vectors/points.
@@ -1696,6 +2141,8 @@ pub fn plot_via_z2d(io: std.Io, parsed_data: anytype, output_path: ?[]const u8) 
         return error.NoPanes;
     }
     const pane = parsed_data.panes[0];
+    const outputs = parsed_data.outputs;
+    const input_data = parsed_data.inputs;
     var width: i32 = 600;
     var height: i32 = 600;
     if (pane.paneValue.paneSize) |s| {
@@ -1713,34 +2160,6 @@ pub fn plot_via_z2d(io: std.Io, parsed_data: anytype, output_path: ?[]const u8) 
     defer surface.deinit(std.heap.page_allocator);
 
     var context = z2d.Context.init(io, std.heap.page_allocator, &surface);
-
-    // Resolve pane background (defaults to opaque white) and fill the whole
-    // drawing area. A background with opacity below 100 blends toward white,
-    // like every other object color; the border, when present, is drawn on top.
-    var bg_r: u8 = 255;
-    var bg_g: u8 = 255;
-    var bg_b: u8 = 255;
-    var bg_a: u8 = 255;
-    switch (pane.paneValue.background) {
-        .none => {},
-        .defined => |b| {
-            const rgb = colorNameToRGB(b.color);
-            bg_a = @intCast(@as(u16, b.opacity) * 255 / 100);
-            bg_r = @intCast(@as(u16, rgb.r) * bg_a / 255);
-            bg_g = @intCast(@as(u16, rgb.g) * bg_a / 255);
-            bg_b = @intCast(@as(u16, rgb.b) * bg_a / 255);
-        },
-    }
-    context.setSourceToPixel(.{ .rgba = .{ .r = bg_r, .g = bg_g, .b = bg_b, .a = bg_a } });
-    context.setLineWidth(0.0); // Disable stroke during fill
-    try context.moveTo(0, 0);
-    try context.lineTo(@floatFromInt(width), 0);
-    try context.lineTo(@floatFromInt(width), @floatFromInt(height));
-    try context.lineTo(0, @floatFromInt(height));
-    try context.closePath();
-    try context.fill();
-    context.setLineWidth(10.0); // Re-enable for data lines
-    context.resetPath(); // Clear path state after fill
 
     // Resolve pane border (inline or from parsed border definitions)
     const pane_border = blk: {
@@ -1762,7 +2181,61 @@ pub fn plot_via_z2d(io: std.Io, parsed_data: anytype, output_path: ?[]const u8) 
     };
     const border_width: f64 = if (pane_border) |b| @as(f64, @floatFromInt(b.width)) * pixel_scale else 0.0;
 
-    // Draw border if present
+    var metrics = text_metrics.Cache.init(std.heap.page_allocator);
+    defer metrics.deinit();
+    const active_font = chooseActiveFont(parsed_data);
+    var legend_arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    defer legend_arena.deinit();
+    const legend_plan = try buildLegendPlan(&context, io, &metrics, legend_arena.allocator(), parsed_data, input_data, height, pixel_scale, active_font);
+    const legend_reserved = if (legend_plan) |p| legendReservedMargins(p) else ReservedMargins{ .left = 0, .right = 0, .top = 0, .bottom = 0 };
+
+    // Keep the plot pane at its specified size and place the legend in canvas
+    // space added outside that pane, so changing the legend or its border never
+    // shrinks or moves the matrix.
+    const ext_left: i32 = if (legend_plan != null) @intFromFloat(@ceil(@max(0.0, legend_reserved.left))) else 0;
+    const ext_right: i32 = if (legend_plan != null) @intFromFloat(@ceil(@max(0.0, legend_reserved.right))) else 0;
+    const ext_top: i32 = if (legend_plan != null) @intFromFloat(@ceil(@max(0.0, legend_reserved.top))) else 0;
+    const ext_bottom: i32 = if (legend_plan != null) @intFromFloat(@ceil(@max(0.0, legend_reserved.bottom))) else 0;
+    const ext_left_f: f64 = @floatFromInt(ext_left);
+    const ext_top_f: f64 = @floatFromInt(ext_top);
+    const canvas_w: i32 = width + ext_left + ext_right;
+    const canvas_h: i32 = height + ext_top + ext_bottom;
+
+    if (canvas_w != width or canvas_h != height) {
+        surface.deinit(std.heap.page_allocator);
+        surface = try z2d.Surface.init(.image_surface_rgba, std.heap.page_allocator, canvas_w, canvas_h);
+        context = z2d.Context.init(io, std.heap.page_allocator, &surface);
+    }
+
+    // Resolve pane background (defaults to opaque white) and fill the whole
+    // drawing area. A background with opacity below 100 blends toward white,
+    // like every other object color; the border, when present, is drawn on top.
+    var bg_r: u8 = 255;
+    var bg_g: u8 = 255;
+    var bg_b: u8 = 255;
+    var bg_a: u8 = 255;
+    switch (pane.paneValue.background) {
+        .none => {},
+        .defined => |b| {
+            const rgb = colorNameToRGB(b.color);
+            bg_a = @intCast(@as(u16, b.opacity) * 255 / 100);
+            bg_r = @intCast(@as(u16, rgb.r) * bg_a / 255);
+            bg_g = @intCast(@as(u16, rgb.g) * bg_a / 255);
+            bg_b = @intCast(@as(u16, rgb.b) * bg_a / 255);
+        },
+    }
+    context.setSourceToPixel(.{ .rgba = .{ .r = bg_r, .g = bg_g, .b = bg_b, .a = bg_a } });
+    context.setLineWidth(0.0); // Disable stroke during fill
+    try context.moveTo(0, 0);
+    try context.lineTo(@floatFromInt(canvas_w), 0);
+    try context.lineTo(@floatFromInt(canvas_w), @floatFromInt(canvas_h));
+    try context.lineTo(0, @floatFromInt(canvas_h));
+    try context.closePath();
+    try context.fill();
+    context.setLineWidth(10.0); // Re-enable for data lines
+    context.resetPath(); // Clear path state after fill
+
+    // Draw border around the plot pane if present
     if (pane_border) |border_val| {
         const bw = @as(f64, @floatFromInt(border_val.width)) * pixel_scale;
         const rgb = colorNameToRGB(border_val.color);
@@ -1775,18 +2248,17 @@ pub fn plot_via_z2d(io: std.Io, parsed_data: anytype, output_path: ?[]const u8) 
         context.setLineWidth(bw);
         context.resetPath();
         const half_bw = bw / 2.0;
-        const w_f: f64 = @floatFromInt(width);
-        const h_f: f64 = @floatFromInt(height);
-        try context.moveTo(half_bw, half_bw);
-        try context.lineTo(w_f - half_bw, half_bw);
-        try context.lineTo(w_f - half_bw, h_f - half_bw);
-        try context.lineTo(half_bw, h_f - half_bw);
+        const x0 = ext_left_f + half_bw;
+        const y0 = ext_top_f + half_bw;
+        const x1 = ext_left_f + @as(f64, @floatFromInt(width)) - half_bw;
+        const y1 = ext_top_f + @as(f64, @floatFromInt(height)) - half_bw;
+        try context.moveTo(x0, y0);
+        try context.lineTo(x1, y0);
+        try context.lineTo(x1, y1);
+        try context.lineTo(x0, y1);
         try context.closePath();
         try context.stroke();
     }
-
-    const outputs = parsed_data.outputs;
-    const input_data = parsed_data.inputs;
 
     const CoordOrientation = @typeInfo(@TypeOf(parsed_data.styles[0].styleValue.coordinateOrientation)).optional.child;
     const coord_orientations = try std.heap.page_allocator.alloc(CoordOrientation, outputs.transformationPairs.len);
@@ -1854,9 +2326,6 @@ pub fn plot_via_z2d(io: std.Io, parsed_data: anytype, output_path: ?[]const u8) 
         var extra_top: f64 = 0.0;
         var extra_bottom: f64 = 0.0;
 
-        var metrics = text_metrics.Cache.init(std.heap.page_allocator);
-        defer metrics.deinit();
-
         var x_scale: f64 = 0;
         var y_scale: f64 = 0;
         var origin_x: f64 = 0;
@@ -1864,8 +2333,8 @@ pub fn plot_via_z2d(io: std.Io, parsed_data: anytype, output_path: ?[]const u8) 
 
         var iter: usize = 0;
         while (iter < 4) : (iter += 1) {
-            const draw_width = @as(f64, @floatFromInt(width)) - m_left - m_right;
-            const draw_height = @as(f64, @floatFromInt(height)) - m_top - m_bottom;
+            const draw_width = @as(f64, @floatFromInt(canvas_w)) - m_left - m_right;
+            const draw_height = @as(f64, @floatFromInt(canvas_h)) - m_top - m_bottom;
             const rX = if (x_range > 0) draw_width / @as(f64, x_range) else draw_width;
             const rY = if (y_range > 0) draw_height / @as(f64, y_range) else draw_height;
 
@@ -1873,52 +2342,36 @@ pub fn plot_via_z2d(io: std.Io, parsed_data: anytype, output_path: ?[]const u8) 
             y_scale = rY;
 
             origin_x = m_left - @as(f64, bounds.x[0]) * x_scale;
-            origin_y = @as(f64, @floatFromInt(height)) - m_bottom + @as(f64, bounds.y[0]) * y_scale;
+            origin_y = @as(f64, @floatFromInt(canvas_h)) - m_bottom + @as(f64, bounds.y[0]) * y_scale;
 
             if (@hasField(@TypeOf(parsed_data), "axisOverlays")) {
                 for (parsed_data.axisOverlays) |overlay| {
                     const env = axisOverlayDeviceBounds(overlay, io, &metrics, origin_x, origin_y, x_scale, y_scale, pixel_scale);
                     extra_left = @max(extra_left, m_left - env.x0);
-                    extra_right = @max(extra_right, env.x1 - (@as(f64, @floatFromInt(width)) - m_right));
+                    extra_right = @max(extra_right, env.x1 - (@as(f64, @floatFromInt(canvas_w)) - m_right));
                     extra_top = @max(extra_top, m_top - env.y0);
-                    extra_bottom = @max(extra_bottom, env.y1 - (@as(f64, @floatFromInt(height)) - m_bottom));
+                    extra_bottom = @max(extra_bottom, env.y1 - (@as(f64, @floatFromInt(canvas_h)) - m_bottom));
                 }
             }
 
-            m_left = min_margin + @max(0.0, extra_left);
-            m_right = min_margin + @max(0.0, extra_right);
-            m_top = min_margin + @max(0.0, extra_top);
-            m_bottom = min_margin + @max(0.0, extra_bottom);
+            m_left = min_margin + @max(0.0, extra_left) + ext_left_f;
+            m_right = min_margin + @max(0.0, extra_right) + @as(f64, @floatFromInt(ext_right));
+            m_top = min_margin + @max(0.0, extra_top) + ext_top_f;
+            m_bottom = min_margin + @max(0.0, extra_bottom) + @as(f64, @floatFromInt(ext_bottom));
         }
 
         // Re-derive the transforms from the settled margins.
-        const draw_width = @as(f64, @floatFromInt(width)) - m_left - m_right;
-        const draw_height = @as(f64, @floatFromInt(height)) - m_top - m_bottom;
+        const draw_width = @as(f64, @floatFromInt(canvas_w)) - m_left - m_right;
+        const draw_height = @as(f64, @floatFromInt(canvas_h)) - m_top - m_bottom;
         x_scale = if (x_range > 0) draw_width / @as(f64, x_range) else draw_width;
         y_scale = if (y_range > 0) draw_height / @as(f64, y_range) else draw_height;
 
         origin_x = m_left - @as(f64, bounds.x[0]) * x_scale;
-        origin_y = @as(f64, @floatFromInt(height)) - m_bottom + @as(f64, bounds.y[0]) * y_scale;
+        origin_y = @as(f64, @floatFromInt(canvas_h)) - m_bottom + @as(f64, bounds.y[0]) * y_scale;
         const min_y = m_top;
-        const max_y = @as(f64, @floatFromInt(height)) - m_bottom;
+        const max_y = @as(f64, @floatFromInt(canvas_h)) - m_bottom;
 
-        var active_font: []const u8 = text_metrics.default_font_path;
-        var need_font = false;
-        if (@hasField(@TypeOf(parsed_data), "textOverlays") and parsed_data.textOverlays.len > 0) {
-            need_font = true;
-            if (!std.mem.eql(u8, parsed_data.textOverlays[0].font, "default")) active_font = parsed_data.textOverlays[0].font;
-        }
-        for (parsed_data.inputs.input, 0..) |_, row_idx| {
-            if (isM2dStyle(parsed_data.styles, parsed_data.datum.mappings, row_idx)) {
-                if (m2dTxtOfRow(parsed_data.styles, parsed_data.datum.mappings, row_idx)) |txt| {
-                    need_font = true;
-                    if (txt.font) |f| {
-                        if (!std.mem.eql(u8, f, "default")) active_font = f;
-                    }
-                    break;
-                }
-            }
-        }
+        const need_font = (@hasField(@TypeOf(parsed_data), "textOverlays") and parsed_data.textOverlays.len > 0) or legendNeedsFont(parsed_data);
         var font_loaded = false;
         defer if (font_loaded) context.deinitFont();
         if (need_font) {
@@ -2015,6 +2468,12 @@ pub fn plot_via_z2d(io: std.Io, parsed_data: anytype, output_path: ?[]const u8) 
             }
         }
 
+        if (legend_plan) |plan| {
+            try drawLegend(&context, parsed_data, plan, bounds, origin_x, origin_y, x_scale, y_scale, height, pixel_scale);
+            context.setDashes(&.{});
+            context.setDashOffset(0);
+        }
+
         // Draw text overlays
         if (@hasField(@TypeOf(parsed_data), "textOverlays") and parsed_data.textOverlays.len > 0) {
             for (parsed_data.textOverlays) |txt| {
@@ -2052,8 +2511,8 @@ pub fn plot_via_z2d(io: std.Io, parsed_data: anytype, output_path: ?[]const u8) 
 
     return .{
         .pixels = duped,
-        .width = width,
-        .height = height,
+        .width = canvas_w,
+        .height = canvas_h,
         .allocator = std.heap.page_allocator,
     };
 }
@@ -2237,4 +2696,32 @@ test "colorNameToRGB" {
     try testing.expectEqual(@as(u8, 255), (colorNameToRGB(@as(TestColor, .coral))).r);
     try testing.expectEqual(@as(u8, 127), (colorNameToRGB(@as(TestColor, .coral))).g);
     try testing.expectEqual(@as(u8, 80), (colorNameToRGB(@as(TestColor, .coral))).b);
+}
+
+test "legendUsesMiddleLabels counts distinct matrix values per bucket" {
+    try testing.expect(try legendUsesMiddleLabels(testing.allocator, &[_]f32{ 0, 1, 2 }, 0, 2, 3));
+    try testing.expect(try legendUsesMiddleLabels(testing.allocator, &[_]f32{ 2, 0, 1, 2, 1 }, 0, 2, 3));
+    // More than one distinct value falls into a bucket -> boundary mode.
+    try testing.expect(!try legendUsesMiddleLabels(testing.allocator, &[_]f32{ 0, 1, 2, 3, 4, 5 }, 0, 5, 2));
+    try testing.expect(!try legendUsesMiddleLabels(testing.allocator, &[_]f32{ 0, 1, 2, 3 }, 0, 3, 3));
+    try testing.expect(try legendUsesMiddleLabels(testing.allocator, &[_]f32{ 0, 1, 2, 3 }, 0, 3, 4));
+    // A constant field has a single distinct value -> middle mode.
+    try testing.expect(try legendUsesMiddleLabels(testing.allocator, &[_]f32{ 5, 5, 5 }, 5, 5, 3));
+}
+
+test "formatLegendValue formats integers and trimmed decimals" {
+    const a = testing.allocator;
+    const cases = [_]struct { v: f64, expected: []const u8 }{
+        .{ .v = 0, .expected = "0" },
+        .{ .v = 15, .expected = "15" },
+        .{ .v = -3, .expected = "-3" },
+        .{ .v = 2.5, .expected = "2.5" },
+        .{ .v = 10.0 / 3.0, .expected = "3.3333" },
+        .{ .v = -0.00001, .expected = "0" },
+    };
+    for (cases) |c| {
+        const s = try formatLegendValue(a, c.v);
+        defer a.free(s);
+        try testing.expectEqualStrings(c.expected, s);
+    }
 }
