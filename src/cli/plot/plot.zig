@@ -923,7 +923,7 @@ fn buildLegendPlan(context: *z2d.Context, io: std.Io, metrics: *text_metrics.Cac
             if (a.fillNum) |fn_| fill_num = fn_.value;
         }
 
-        const n: usize = @max(@as(usize, 2), legend.n orelse fill_num);
+        const n: usize = @max(@as(usize, 2), @as(usize, fill_num));
         const dx = @as(f64, @floatFromInt(legend.dx orelse 20)) * pixel_scale;
         const dy = @as(f64, @floatFromInt(legend.dy orelse 16)) * pixel_scale;
         const orientation: LegendOrientation = switch (legend.orientation orelse .right) {
@@ -1096,7 +1096,7 @@ fn drawLegend(context: *z2d.Context, parsed_data: anytype, plan: LegendPlan, bou
     const legend = m2dLegendOfRow(parsed_data.styles, parsed_data.datum.mappings, row_idx) orelse return;
     const style_idx = styleIndexForRow(parsed_data.datum.mappings, row_idx);
     const attrs = if (style_idx < parsed_data.styles.len) parsed_data.styles[style_idx].styleValue.attributes else null;
-    const n: usize = @max(@as(usize, 2), legend.n orelse plan.fill_num);
+    const n: usize = @max(@as(usize, 2), @as(usize, plan.fill_num));
 
     const cb = legendContentBounds(plan);
     const frame_w = (cb.x1 - cb.x0) + 2.0 * plan.pad;

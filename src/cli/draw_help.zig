@@ -804,7 +804,7 @@ pub const m2d_help =
 
 /// Help text for `zsat draw m2d style --help`
 pub const m2d_style_help =
-    \\Matrix2d style: `eN:{m2d [line:[s:L, c:COLOR, o:OPACITY, e:CAP, j:JOIN, d:DASH], fill:[c:COLOR, n:SHADE-COUNT], txt:[c:COLOR, s:SIZE, o:OPACITY, f:FONT], legend:[dx:N, dy:N, n:N, o:DIR, min:V, max:V, txt:[...], line:[...], border:[...]]]}`
+    \\Matrix2d style: `eN:{m2d [line:[s:L, c:COLOR, o:OPACITY, e:CAP, j:JOIN, d:DASH], fill:[c:COLOR, n:SHADE-COUNT], txt:[c:COLOR, s:SIZE, o:OPACITY, f:FONT], legend:[dx:N, dy:N, o:DIR, min:V, max:V, txt:[...], line:[...], border:[...]]]}`
     \\
     \\  fill:[c:COLOR, n:N] -- fill color (default black) and number of
     \\                         buckets (default 2, minimum 2)
@@ -818,17 +818,18 @@ pub const m2d_style_help =
     \\  txt:none            -- no cell value text (default)
     \\  legend:[...]        -- color boxes showing bucket shades, drawn outside
     \\                         the matrix plot (matrix keeps pane size).
-    \\                         dx/dy box size (default 20x16), n box count
-    \\                         (default fill n), o orientation left|right|up|down
-    \\                         (default right). min/max label the end boxes
-    \\                         (default matrix range). line:[s:N, ...] outlines
-    \\                         each box (s thickness in pixels, default matrix
-    \\                         line). border:[w:N, s:N, ...] frames the whole
-    \\                         legend (boxes and labels): w or width is the
-    \\                         frame thickness in pixels (default 1 when
-    \\                         border is given; w:0 or border:none turns it
-    \\                         off), and s or spacing is the gap between the
-    \\                         frame and its contents in pixels (default 4).
+    \\                         dx/dy box size (default 20x16), o orientation
+    \\                         left|right|up|down (default right); the bucket
+    \\                         count is always fill n. min/max label the end
+    \\                         boxes (default matrix range). line:[s:N, ...]
+    \\                         outlines each box (s thickness in pixels,
+    \\                         default matrix line). border:[w:N, s:N, ...]
+    \\                         frames the whole legend (boxes and labels):
+    \\                         w or width is the frame thickness in pixels
+    \\                         (default 1 when border is given; w:0 or
+    \\                         border:none turns it off), and s or spacing
+    \\                         is the gap between the frame and its contents
+    \\                         in pixels (default 4).
     \\  legend txt          -- txt:[c:COLOR, s:SIZE, f:FONT, o:LOC, opacity:N]
     \\                         prints bucket values inside the legend border
     \\                         frame when enabled, also when matrix txt is on.

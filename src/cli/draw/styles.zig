@@ -224,7 +224,6 @@ pub const LegendStyle = struct {
     enabled: bool = false,
     dx: ?u16 = null,
     dy: ?u16 = null,
-    n: ?u8 = null,
     orientation: ?LegendOrientation = null,
     min: ?f64 = null,
     max: ?f64 = null,
@@ -1553,7 +1552,6 @@ const txtBlockUnionParser = txtBlockParserRaw.convert(toTxtBlockUnion);
 const LegendAttrUnion = union(enum) {
     dx: u16,
     dy: u16,
-    n: u8,
     orientation: LegendOrientation,
     min: f64,
     max: f64,
@@ -1601,20 +1599,6 @@ const legendDyParserRaw = mecha.combine(.{
 const legendDyUnionParser = legendDyParserRaw.convert(struct {
     fn conv(_: std.mem.Allocator, res: u16) mecha.ConvertError!LegendAttrUnion {
         return LegendAttrUnion{ .dy = res };
-    }
-}.conv);
-
-const legendNParserRaw = mecha.combine(.{
-    mecha.string("n").discard(),
-    common.skipWhitespace,
-    mecha.ascii.char(':').discard(),
-    common.skipWhitespace,
-    mecha.int(u8, .{}),
-});
-const legendNUnionParser = legendNParserRaw.convert(struct {
-    fn conv(_: std.mem.Allocator, res: u8) mecha.ConvertError!LegendAttrUnion {
-        if (res < 2) return error.ConversionFailed;
-        return LegendAttrUnion{ .n = res };
     }
 }.conv);
 
@@ -1849,7 +1833,6 @@ const legendTxtUnionParser = legendTxtParserRaw.convert(struct {
 const legendAttrUnionParser = mecha.oneOf(.{
     legendDxUnionParser,
     legendDyUnionParser,
-    legendNUnionParser,
     legendOrientationUnionParser,
     legendMinUnionParser,
     legendMaxUnionParser,
@@ -1863,7 +1846,6 @@ fn manyToLegend(arena: std.mem.Allocator, fields: []LegendAttrUnion) mecha.Conve
     for (fields) |field| switch (field) {
         .dx => |v| res.dx = v,
         .dy => |v| res.dy = v,
-        .n => |v| res.n = v,
         .orientation => |v| res.orientation = v,
         .min => |v| res.min = v,
         .max => |v| res.max = v,
@@ -1987,7 +1969,6 @@ fn mergeAttributes(dst: *Attributes, src: Attributes) void {
             if (dl.enabled) {
                 if (sl.dx) |v| dl.dx = v;
                 if (sl.dy) |v| dl.dy = v;
-                if (sl.n) |v| dl.n = v;
                 if (sl.orientation) |v| dl.orientation = v;
                 if (sl.min) |v| dl.min = v;
                 if (sl.max) |v| dl.max = v;
@@ -2831,11 +2812,9 @@ fn serializeLegend(allocator: std.mem.Allocator, legend: ?LegendStyle, full: boo
     }
     const dx = l.dx orelse 20;
     const dy = l.dy orelse 16;
-    const n = l.n orelse 2;
     const o = l.orientation orelse .right;
     if (full or l.dx != null) try fields.append(allocator, try std.fmt.allocPrint(allocator, "dx:{}", .{dx}));
     if (full or l.dy != null) try fields.append(allocator, try std.fmt.allocPrint(allocator, "dy:{}", .{dy}));
-    if (full or l.n != null) try fields.append(allocator, try std.fmt.allocPrint(allocator, "n:{}", .{n}));
     if (full or l.orientation != null) try fields.append(allocator, try std.fmt.allocPrint(allocator, "o:{s}", .{@tagName(o)}));
     if (l.min) |v| try fields.append(allocator, try std.fmt.allocPrint(allocator, "min:{d}", .{v}));
     if (l.max) |v| try fields.append(allocator, try std.fmt.allocPrint(allocator, "max:{d}", .{v}));
@@ -3365,7 +3344,7 @@ test "serializeStyleMinimal saves a style that reads back the same" {
         "e0:{m2d txt:[c:white, s:12, o:80, f:default]}",
         "e0:{m2d line:[s:1, c:grey], fill:[c:steelblue, n:4], txt:[c:blue, s:14]}",
         "e0:{m2d legend:none}",
-        "e0:{m2d legend:[dx:20, dy:16, n:2, o:right]}",
+        "e0:{m2d legend:[dx:20, dy:16, o:right]}",
         "e0:{m2d legend:[dimx:30, dimy:12, o:down, min:-5.5, max:10.25, txt:[c:black, s:12], border:[w:1, c:grey], line:[s:1, c:white]]}",
         "e0:{m2d legend:[o:left, txt:none, line:none, border:none]}",
         "e0:{m2d legend:[line:[l:1, c:white], border:[w:2, c:grey]]}",

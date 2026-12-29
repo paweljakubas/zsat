@@ -2322,7 +2322,7 @@ test "zsat draw m2d legend debug and render" {
     try testing.expect(std.mem.containsAtLeast(u8, no_legend.stdout, 1, "legend:none"));
 
     var with_legend = try cmdtest.run(std.testing.io, .{
-        .argv = &[_][]const u8{ zsat_path, "draw", "--out", filenames[1], "--debug", "-s", "e0:{m2d fill:[c:steelblue, n:4], txt:[c:black, s:16], legend:[dx:20, dy:10, n:4, o:right, txt:[c:red, s:12, o:left, opacity:90], line:[s:1, c:black], border:[w:1, c:grey]]}" },
+        .argv = &[_][]const u8{ zsat_path, "draw", "--out", filenames[1], "--debug", "-s", "e0:{m2d fill:[c:steelblue, n:4], txt:[c:black, s:16], legend:[dx:20, dy:10, o:right, txt:[c:red, s:12, o:left, opacity:90], line:[s:1, c:black], border:[w:1, c:grey]]}" },
         .stdin = stdin,
     });
     defer with_legend.deinit();
@@ -2335,7 +2335,7 @@ test "zsat draw m2d legend debug and render" {
     try testing.expect(std.mem.indexOf(u8, with_legend.stdout, "lO:") == null);
 
     var outer_legend = try cmdtest.run(std.testing.io, .{
-        .argv = &[_][]const u8{ zsat_path, "draw", "--out", filenames[2], "-s", "e0:{m2d fill:[c:steelblue, n:4], txt:[c:black, s:16], legend:[dx:20, dy:10, n:4, o:right, txt:[c:red, s:12, o:right], border:[w:1, c:grey]]}" },
+        .argv = &[_][]const u8{ zsat_path, "draw", "--out", filenames[2], "-s", "e0:{m2d fill:[c:steelblue, n:4], txt:[c:black, s:16], legend:[dx:20, dy:10, o:right, txt:[c:red, s:12, o:right], border:[w:1, c:grey]]}" },
         .stdin = stdin,
     });
     defer outer_legend.deinit();
@@ -2376,30 +2376,30 @@ test "zsat draw m2d legend bucket middle and boundary values" {
         .{
             .name = "mid_v",
             .stdin = "1 3 $ 0 1 2",
-            .legend_body = "dx:20, dy:30, n:3, o:right, txt:[c:red, s:12], border:[w:1, c:grey]",
+            .legend_body = "dx:20, dy:30, o:right, txt:[c:red, s:12], border:[w:1, c:grey]",
             .vertical = true,
             .expected = &[_]i32{ -30, 0, 30 },
         },
         .{
             .name = "bnd_v",
             .stdin = "1 4 $ 0 1 2 3",
-            .legend_body = "dx:20, dy:30, n:3, o:right, txt:[c:red, s:12], border:[w:1, c:grey]",
+            .legend_body = "dx:20, dy:30, o:right, txt:[c:red, s:12], border:[w:1, c:grey]",
             .vertical = true,
             .expected = &[_]i32{ -45, -15, 15, 45 },
         },
         .{
             .name = "mid_h",
             .stdin = "1 3 $ 0 1 2",
-            .legend_body = "dx:40, dy:20, n:3, o:up, txt:[c:red, s:12], border:[w:1, c:grey]",
+            .legend_body = "dx:40, dy:20, o:up, txt:[c:red, s:12], border:[w:1, c:grey]",
             .vertical = false,
             .expected = &[_]i32{ -40, 0, 40 },
         },
         .{
             .name = "bnd_h",
             .stdin = "2 2 $ 0 5 10 15",
-            .legend_body = "dx:60, dy:20, n:2, o:down, txt:[c:red, s:12], border:[w:1, c:grey]",
+            .legend_body = "dx:60, dy:20, o:down, txt:[c:red, s:12], border:[w:1, c:grey]",
             .vertical = false,
-            .expected = &[_]i32{ -60, 0, 60 },
+            .expected = &[_]i32{ -90, -30, 30, 90 },
         },
     };
     for (cases) |c| {
@@ -2445,8 +2445,8 @@ test "zsat draw m2d legend border spacing" {
     const filenames = [_][]const u8{ "m2d_leg_space_base.png", "m2d_leg_space_big.png" };
     defer for (filenames) |f| std.Io.Dir.cwd().deleteFile(std.testing.io, f) catch {};
     const stdin = "1 3 $ 0 1 2";
-    const base = "e0:{m2d fill:[c:steelblue, n:3], line:[s:1, c:blue], legend:[dx:20, dy:30, n:3, o:right, txt:[c:red, s:12], border:[w:1, c:grey]]}";
-    const big = "e0:{m2d fill:[c:steelblue, n:3], line:[s:1, c:blue], legend:[dx:20, dy:30, n:3, o:right, txt:[c:red, s:12], border:[s:30, w:1, c:grey]]}";
+    const base = "e0:{m2d fill:[c:steelblue, n:3], line:[s:1, c:blue], legend:[dx:20, dy:30, o:right, txt:[c:red, s:12], border:[w:1, c:grey]]}";
+    const big = "e0:{m2d fill:[c:steelblue, n:3], line:[s:1, c:blue], legend:[dx:20, dy:30, o:right, txt:[c:red, s:12], border:[s:30, w:1, c:grey]]}";
 
     var r_base = try cmdtest.run(std.testing.io, .{ .argv = &[_][]const u8{ zsat_path, "draw", "--out", filenames[0], "-s", base }, .stdin = stdin });
     defer r_base.deinit();
@@ -2498,7 +2498,7 @@ test "zsat draw m2d legend values are inside border for all orientations" {
         const file = try std.fmt.allocPrint(testing.allocator, "m2d_leg_in_border_{s}.png", .{c.name});
         defer testing.allocator.free(file);
         defer std.Io.Dir.cwd().deleteFile(std.testing.io, file) catch {};
-        const style = try std.fmt.allocPrint(testing.allocator, "e0:{{m2d fill:[c:steelblue, n:4], legend:[dx:20, dy:6, n:4, {s}]}}", .{c.legend_body});
+        const style = try std.fmt.allocPrint(testing.allocator, "e0:{{m2d fill:[c:steelblue, n:4], legend:[dx:20, dy:6, {s}]}}", .{c.legend_body});
         defer testing.allocator.free(style);
         var result = try cmdtest.run(std.testing.io, .{
             .argv = &[_][]const u8{ zsat_path, "draw", "--out", file, "-s", style },
@@ -2530,14 +2530,14 @@ test "zsat draw m2d legend keeps matrix plot size constant" {
     const base_prefix = "e0:{m2d fill:[c:red, n:3], line:[s:1, c:blue], ";
 
     var r_small_style: [256]u8 = undefined;
-    const r_small_s = try std.fmt.bufPrint(&r_small_style, "{s}legend:[dx:20, dy:10, n:3, o:right, border:[w:1, c:grey], txt:[c:black, s:12]]}}", .{base_prefix});
+    const r_small_s = try std.fmt.bufPrint(&r_small_style, "{s}legend:[dx:20, dy:10, o:right, border:[w:1, c:grey], txt:[c:black, s:12]]}}", .{base_prefix});
     var r_big_style: [256]u8 = undefined;
-    const r_big_s = try std.fmt.bufPrint(&r_big_style, "{s}legend:[dx:60, dy:30, n:6, o:right, border:[w:5, c:grey], txt:[c:black, s:20, o:right]]}}", .{base_prefix});
+    const r_big_s = try std.fmt.bufPrint(&r_big_style, "{s}legend:[dx:60, dy:30, o:right, border:[w:5, c:grey], txt:[c:black, s:20, o:right]]}}", .{base_prefix});
     var left_style: [256]u8 = undefined;
-    const left_s = try std.fmt.bufPrint(&left_style, "{s}legend:[dx:40, dy:20, n:5, o:left, border:[w:2, c:grey], txt:[c:black, s:14]]}}", .{base_prefix});
+    const left_s = try std.fmt.bufPrint(&left_style, "{s}legend:[dx:40, dy:20, o:left, border:[w:2, c:grey], txt:[c:black, s:14]]}}", .{base_prefix});
     var up_style: [256]u8 = undefined;
-    const up_s = try std.fmt.bufPrint(&up_style, "{s}legend:[dx:30, dy:20, n:4, o:up, border:[w:2, c:grey], txt:[c:black, s:14]]}}", .{base_prefix});
-    const p800_leg_s = "e0:{m2d fill:[c:red, n:3], line:[s:1, c:blue], legend:[dx:80, dy:20, n:8, o:right, border:[w:4, c:grey], txt:[c:black, s:16]]}";
+    const up_s = try std.fmt.bufPrint(&up_style, "{s}legend:[dx:30, dy:20, o:up, border:[w:2, c:grey], txt:[c:black, s:14]]}}", .{base_prefix});
+    const p800_leg_s = "e0:{m2d fill:[c:red, n:3], line:[s:1, c:blue], legend:[dx:80, dy:20, o:right, border:[w:4, c:grey], txt:[c:black, s:16]]}";
 
     const runs = [_]struct { file: []const u8, style: []const u8, pane: bool }{
         .{ .file = filenames[0], .style = base_style, .pane = false },

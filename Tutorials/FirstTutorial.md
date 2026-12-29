@@ -1059,14 +1059,21 @@ echo '3 4 $ 0 2 5 9 1 4 8 11 3 6 7 10' | zsat draw -s 'e0:{m2d fill:[c:steelblue
 <u>`legend:none` is the default</u>. A legend draws color boxes for the bucket shades, with optional min/max labels and an optional frame, outside the matrix plot: the matrix keeps the size given by the pane (`size` in `panes`) even when the legend size or border changes. In legend `line`, `s:` sets thickness in pixels; in `border`, `w:` (or `width`) sets border thickness in pixels (default `1` when `border` is given), `s:` (or `spacing`) sets the gap between the frame and the boxes/labels in pixels (default `4`), and the frame encloses both the boxes and the labels. In legend `txt`, `o` chooses on which side of the color boxes labels are plotted (`left` or `right` for a `left`/`right` legend, `up` or `down` for an `up`/`down` legend; default is the outer side), and `opacity` sets text opacity. When every bucket holds at most one distinct matrix value, one value is printed in the middle of each bucket (linearly spaced from `min` to `max`, so values `0, 1, 2` with 3 buckets give `0`, `1`, `2` in the three bucket middles). Otherwise the `n+1` bucket boundaries are labeled instead, with `min` at the bottom (vertical) or left (horizontal) border and `max` at the top or right border. Values are shown inside the legend border frame (when a border is drawn) whenever legend `txt` is enabled, even when matrix `txt` is on:
 
 ```bash
-echo '3 4 $ 0 2 5 9 1 4 8 11 3 6 7 10' | zsat draw -s 'e0:{m2d fill:[c:steelblue, n:4], line:[s:1, c:grey], txt:[c:black, s:16], legend:[dx:20, dy:10, n:4, o:right, txt:[c:black, s:12, o:left], border:[w:1, c:grey]]}'
+echo '3 4 $ 0 2 5 9 1 4 8 11 3 6 7 10' | zsat draw -s 'e0:{m2d fill:[c:steelblue, n:4], line:[s:1, c:grey], txt:[c:black, s:16], legend:[dx:20, dy:10, o:right, txt:[c:black, s:12, o:left], border:[w:1, c:grey]]}'
 ```
 
 A larger example with a 10x15 matrix of random integers from `0` to `5` and `n:6` buckets: every bucket holds exactly one distinct value, so all six values are printed in the middles of the legend buckets (`5` at the top, `0` at the bottom):
 
 ```bash
 echo '10 15 $ 5 5 1 2 1 5 3 1 5 5 4 0 5 0 4 3 1 4 0 5 0 4 2 5 3 5 1 5 3 3 2 4 4 0 5 0 2 4 3 3 4 3 0 4 3 0 1 4 5 5 2 0 5 4 5 3 2 4 3 5 4 5 4 2 1 3 3 1 2 0 5 2 1 5 1 4 5 0 0 1 4 4 3 4 1 5 2 2 1 4 0 2 1 2 3 4 3 2 3 4 0 5 1 4 0 4 1 0 5 4 1 5 0 3 1 1 5 2 1 0 5 0 0 5 3 5 2 0 1 4 0 4 3 3 1 2 4 3 1 1 2 5 3 3 3 5 1 1 4 5' \
-  | zsat draw -s 'e0:{m2d fill:[c:steelblue, n:6], line:[s:1, c:grey], legend:[dx:30, dy:36, n:6, o:right, txt:[c:black, s:22], border:[w:1, c:grey]]}'
+  | zsat draw -s 'e0:{m2d fill:[c:steelblue, n:6], line:[s:1, c:grey], legend:[dx:30, dy:36, o:right, txt:[c:black, s:22], border:[w:1, c:grey]]}'
+```
+
+The same matrix with only `n:2` buckets holds several distinct values per bucket, so the `n+1 = 3` bucket boundaries are labeled instead: `0` at the bottom border, `2.5` at the border between the two boxes, and `5` at the top border. Here `border` `s:10` also gives a 10-pixel gap between the frame and its contents:
+
+```bash
+echo '10 15 $ 5 5 1 2 1 5 3 1 5 5 4 0 5 0 4 3 1 4 0 5 0 4 2 5 3 5 1 5 3 3 2 4 4 0 5 0 2 4 3 3 4 3 0 4 3 0 1 4 5 5 2 0 5 4 5 3 2 4 3 5 4 5 4 2 1 3 3 1 2 0 5 2 1 5 1 4 5 0 0 1 4 4 3 4 1 5 2 2 1 4 0 2 1 2 3 4 3 2 3 4 0 5 1 4 0 4 1 0 5 4 1 5 0 3 1 1 5 2 1 0 5 0 0 5 3 5 2 0 1 4 0 4 3 3 1 2 4 3 1 1 2 5 3 3 3 5 1 1 4 5' \
+  | zsat draw -s 'e0:{m2d fill:[c:steelblue, n:2], line:[s:1, c:grey], legend:[dx:30, dy:36, o:right, txt:[c:black, s:22], border:[s:10, w:1, c:grey]]}'
 ```
 
 ## Persistent styles
