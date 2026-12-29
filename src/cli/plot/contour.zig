@@ -59,3 +59,192 @@ test "levels of a constant, empty, or inverted range" {
         try testing.expectEqual(@as(usize, 0), ls.len);
     }
 }
+
+pub const Point = struct { x: f64, y: f64 };
+pub const Segment = struct { a: Point, b: Point };
+
+const Vertex = struct { x: f64, y: f64, v: f64 };
+
+/// Matrix cell `(r, c)` is a sample at the cell center in the same data
+/// coordinates the grid uses: x = column + 0.5, y = dim_row - row - 0.5
+/// (the first input row is at the top, exactly as in grid mode).
+fn sample(values: []const f32, dim_row: usize, dim_col: usize, r: usize, c: usize) Vertex {
+    return .{
+        .x = @as(f64, @floatFromInt(c)) + 0.5,
+        .y = @as(f64, @floatFromInt(dim_row - r)) - 0.5,
+        .v = values[r * dim_col + c],
+    };
+}
+
+/// A vertex exactly on the level counts as just above it, so every edge
+/// either crosses the level strictly or not at all. This keeps a plateau at
+/// the level from emitting spurious segments while still letting a contour
+/// pass exactly through an on-level vertex (t = 0 or t = 1 lands on it).
+fn adjusted(v: f64, level: f64, eps: f64) f64 {
+    return if (v == level) level + eps else v;
+}
+
+/// Linear interpolation of the level crossing along one triangle edge, the
+/// core of the PDAS contour algorithm. Returns null when the edge does not
+/// cross the level (or carries a non-finite value).
+fn crossing(a: Vertex, b: Vertex, level: f64, eps: f64) ?Point {
+    if (!std.math.isFinite(a.v) or !std.math.isFinite(b.v)) return null;
+    const va = adjusted(a.v, level, eps);
+    const vb = adjusted(b.v, level, eps);
+    if ((va < level) == (vb < level)) return null;
+    const t = (level - va) / (vb - va);
+    return .{ .x = a.x + t * (b.x - a.x), .y = a.y + t * (b.y - a.y) };
+}
+
+/// A triangle contributes one segment between its two level crossings (three
+/// vertices always give an even number of crossings). Segments that collapse
+/// onto a single point -- e.g. when the level passes exactly through the
+/// shared cell-center vertex -- carry no line and are dropped.
+fn emitTriangle(out: *std.ArrayList(Segment), alloc: std.mem.Allocator, t0: Vertex, t1: Vertex, t2: Vertex, level: f64, eps: f64) !void {
+    var pts: [2]Point = undefined;
+    var count: usize = 0;
+    const edges = [_][2]Vertex{ .{ t0, t1 }, .{ t1, t2 }, .{ t2, t0 } };
+    for (edges) |e| {
+        if (crossing(e[0], e[1], level, eps)) |p| {
+            if (count < 2) {
+                pts[count] = p;
+                count += 1;
+            }
+        }
+    }
+    if (count == 2) {
+        const dx = pts[0].x - pts[1].x;
+        const dy = pts[0].y - pts[1].y;
+        if (@abs(dx) + @abs(dy) > 16.0 * eps) try out.append(alloc, .{ .a = pts[0], .b = pts[1] });
+    }
+}
+
+/// Generates the contour segments of one level through a matrix sampled at
+/// cell centers. Each group of four neighboring samples forms a quad, which
+/// is split into four triangles around their mean center (this resolves
+/// saddle cells without a preferred diagonal); every triangle is then
+/// intersected with the level by linear edge interpolation.
+///
+/// Segment coordinates are matrix data coordinates (x in columns, y in
+/// rows), so x runs 0.5 .. dim_col - 0.5 and y runs 0.5 .. dim_row - 0.5.
+/// Fewer than two rows or columns, or a mismatched value count, yields no
+/// segments.
+pub fn segmentsForLevel(alloc: std.mem.Allocator, values: []const f32, dim_row: usize, dim_col: usize, level: f64) ![]Segment {
+    if (dim_row < 2 or dim_col < 2 or values.len != dim_row * dim_col or !std.math.isFinite(level)) return alloc.alloc(Segment, 0);
+    const eps = 1e-9 * @max(1.0, @abs(level));
+    var out: std.ArrayList(Segment) = .empty;
+    errdefer out.deinit(alloc);
+    for (0..dim_row - 1) |r| {
+        for (0..dim_col - 1) |c| {
+            const a = sample(values, dim_row, dim_col, r, c);
+            const b = sample(values, dim_row, dim_col, r, c + 1);
+            const cc = sample(values, dim_row, dim_col, r + 1, c + 1);
+            const d = sample(values, dim_row, dim_col, r + 1, c);
+            const center = Vertex{
+                .x = (a.x + b.x + cc.x + d.x) * 0.25,
+                .y = (a.y + b.y + cc.y + d.y) * 0.25,
+                .v = (a.v + b.v + cc.v + d.v) * 0.25,
+            };
+            try emitTriangle(&out, alloc, a, b, center, level, eps);
+            try emitTriangle(&out, alloc, b, cc, center, level, eps);
+            try emitTriangle(&out, alloc, cc, d, center, level, eps);
+            try emitTriangle(&out, alloc, d, a, center, level, eps);
+        }
+    }
+    return out.toOwnedSlice(alloc);
+}
+
+fn pointsClose(p: Point, q: Point) bool {
+    // On-level vertices are nudged by eps (~1e-9) to keep crossings strict,
+    // so interpolated points can sit that far off the exact vertex again.
+    return @abs(p.x - q.x) < 1e-6 and @abs(p.y - q.y) < 1e-6;
+}
+
+fn expectSegment(segments: []const Segment, a: Point, b: Point) !void {
+    for (segments) |s| {
+        if ((pointsClose(s.a, a) and pointsClose(s.b, b)) or (pointsClose(s.a, b) and pointsClose(s.b, a))) return;
+    }
+    std.debug.print("expected segment ({d},{d})-({d},{d}) not found among {d} segments:\n", .{ a.x, a.y, b.x, b.y, segments.len });
+    for (segments) |s| {
+        std.debug.print("  ({d},{d})-({d},{d})\n", .{ s.a.x, s.a.y, s.b.x, s.b.y });
+    }
+    return error.TestExpectedEqual;
+}
+
+test "constant matrix produces no segments, including at the constant level" {
+    const a = testing.allocator;
+    const values: [9]f32 = @splat(3);
+    for ([_]f64{ 1.0, 3.0, 5.0 }) |level| {
+        const segs = try segmentsForLevel(a, &values, 3, 3, level);
+        defer a.free(segs);
+        try testing.expectEqual(@as(usize, 0), segs.len);
+    }
+}
+
+test "horizontal ramp gives a vertical contour with no degenerate segments" {
+    const a = testing.allocator;
+    const values = [_]f32{ 0, 1, 0, 1 };
+    const segs = try segmentsForLevel(a, &values, 2, 2, 0.5);
+    defer a.free(segs);
+    // x = 1 from y = 0.5 to y = 1.5, joined at the on-level center (1, 1).
+    try testing.expectEqual(@as(usize, 2), segs.len);
+    try expectSegment(segs, .{ .x = 1.0, .y = 1.5 }, .{ .x = 1.0, .y = 1.0 });
+    try expectSegment(segs, .{ .x = 1.0, .y = 0.5 }, .{ .x = 1.0, .y = 1.0 });
+}
+
+test "vertical ramp gives a horizontal contour" {
+    const a = testing.allocator;
+    const values = [_]f32{ 0, 0, 1, 1 };
+    const segs = try segmentsForLevel(a, &values, 2, 2, 0.5);
+    defer a.free(segs);
+    try testing.expectEqual(@as(usize, 2), segs.len);
+    try expectSegment(segs, .{ .x = 1.5, .y = 1.0 }, .{ .x = 1.0, .y = 1.0 });
+    try expectSegment(segs, .{ .x = 0.5, .y = 1.0 }, .{ .x = 1.0, .y = 1.0 });
+}
+
+test "saddle cell at the center level crosses through the center" {
+    const a = testing.allocator;
+    const values = [_]f32{ 0, 2, 2, 0 };
+    const segs = try segmentsForLevel(a, &values, 2, 2, 1.0);
+    defer a.free(segs);
+    try testing.expectEqual(@as(usize, 4), segs.len);
+    try expectSegment(segs, .{ .x = 1.0, .y = 1.5 }, .{ .x = 1.0, .y = 1.0 });
+    try expectSegment(segs, .{ .x = 1.5, .y = 1.0 }, .{ .x = 1.0, .y = 1.0 });
+    try expectSegment(segs, .{ .x = 1.0, .y = 0.5 }, .{ .x = 1.0, .y = 1.0 });
+    try expectSegment(segs, .{ .x = 0.5, .y = 1.0 }, .{ .x = 1.0, .y = 1.0 });
+}
+
+test "level exactly at vertex values follows the diagonal exactly" {
+    const a = testing.allocator;
+    const values = [_]f32{ 0, 1, 1, 2 };
+    const segs = try segmentsForLevel(a, &values, 2, 2, 1.0);
+    defer a.free(segs);
+    try testing.expectEqual(@as(usize, 2), segs.len);
+    try expectSegment(segs, .{ .x = 1.5, .y = 1.5 }, .{ .x = 1.0, .y = 1.0 });
+    try expectSegment(segs, .{ .x = 0.5, .y = 0.5 }, .{ .x = 1.0, .y = 1.0 });
+}
+
+test "peak in the middle of a 3x3 matrix closes an octagon" {
+    const a = testing.allocator;
+    const values = [_]f32{ 0, 0, 0, 0, 1, 0, 0, 0, 0 };
+    const segs = try segmentsForLevel(a, &values, 3, 3, 0.5);
+    defer a.free(segs);
+    try testing.expectEqual(@as(usize, 8), segs.len);
+    try expectSegment(segs, .{ .x = 1.5, .y = 2.0 }, .{ .x = 7.0 / 6.0, .y = 11.0 / 6.0 });
+    try expectSegment(segs, .{ .x = 1.0, .y = 1.5 }, .{ .x = 7.0 / 6.0, .y = 11.0 / 6.0 });
+}
+
+test "too few samples or mismatched dimensions yield no segments" {
+    const a = testing.allocator;
+    const values = [_]f32{ 0, 1, 2, 3 };
+    {
+        const segs = try segmentsForLevel(a, &values, 1, 4, 0.5);
+        defer a.free(segs);
+        try testing.expectEqual(@as(usize, 0), segs.len);
+    }
+    {
+        const segs = try segmentsForLevel(a, &values, 3, 3, 0.5);
+        defer a.free(segs);
+        try testing.expectEqual(@as(usize, 0), segs.len);
+    }
+}
