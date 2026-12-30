@@ -52,8 +52,9 @@ fn pngRegionHasDarkInk(png: []const u8, x0: u32, y0: u32, x1: u32, y1: u32) !boo
         while (x < x1 and x < img.width) : (x += 1) {
             const px = img.pixels.rgba32[y * img.width + x];
             // 1px strokes at integer coordinates anti-alias to 50% coverage,
-            // so a black line can show up as (128,128,128) rather than black.
-            if (px.r < 200 and px.g < 200 and px.b < 200) return true;
+            // so a black line can show up as (128,128,128), and a 25% shade
+            // line around (208,208,208). Pure red/pink and white are excluded.
+            if (px.r < 220 and px.g < 220 and px.b < 220) return true;
         }
     }
     return false;
@@ -2701,9 +2702,11 @@ test "zsat draw m2d contour ramp and levels" {
     try testing.expectEqual(white, ramp_png.at(100, 300));
 
     // Three levels at values 0.5, 1.0, 1.5 give vertical lines at px 230,
-    // 300, 370; nothing at the sample extremes (levels exclude min/max).
-    try testing.expect(try pngRegionHasRedInk(multi_png.raw, 228, 200, 232, 400));
-    try testing.expect(try pngRegionHasRedInk(multi_png.raw, 298, 200, 302, 400));
+    // 300, 370 with txt:none shades: lowest invisible, middle pink, top red.
+    const pink = zigimg.color.Rgba32{ .r = 255, .g = 128, .b = 128, .a = 255 };
+    try testing.expect(!try pngRegionHasRedInk(multi_png.raw, 228, 200, 232, 400));
+    try testing.expectEqual(white, multi_png.at(230, 300));
+    try testing.expectEqual(pink, multi_png.at(300, 300));
     try testing.expect(try pngRegionHasRedInk(multi_png.raw, 368, 200, 372, 400));
     try testing.expect(!try pngRegionHasRedInk(multi_png.raw, 158, 200, 162, 400));
     try testing.expect(!try pngRegionHasRedInk(multi_png.raw, 438, 200, 442, 400));
@@ -2712,19 +2715,35 @@ test "zsat draw m2d contour ramp and levels" {
     try testing.expect(!try pngRegionHasRedInk(flat_png.raw, 0, 0, 600, 600));
     try testing.expectEqual(white, flat_png.at(300, 300));
 
-    // Default `lines` (n:5, black, w:1) draws five vertical lines.
-    try testing.expect(try pngRegionHasDarkInk(default_png.raw, 205, 200, 209, 400));
+    // Default `lines` (n:5, black, w:1) shades the five vertical lines with
+    // the grid formula: first invisible, then 25%, 50%, 75%, 100% black.
+    try testing.expectEqual(white, default_png.at(207, 300));
     try testing.expect(try pngRegionHasDarkInk(default_png.raw, 251, 200, 255, 400));
     try testing.expect(try pngRegionHasDarkInk(default_png.raw, 298, 200, 302, 400));
     try testing.expect(try pngRegionHasDarkInk(default_png.raw, 345, 200, 349, 400));
     try testing.expect(try pngRegionHasDarkInk(default_png.raw, 391, 200, 395, 400));
     try testing.expectEqual(white, default_png.at(100, 300));
 
-    // The grid bucket legend is suppressed in contour mode (canvas stays
-    // 600x600 instead of growing), while the contour itself still renders.
-    try testing.expectEqual(@as(usize, 600), legend_png.img.width);
+    // With txt:none the level legend is used (one shade box per level), so
+    // the canvas grows on the legend side. The contour still renders.
+    try testing.expect(legend_png.img.width > 600);
     try testing.expectEqual(@as(usize, 600), legend_png.img.height);
     try testing.expect(try pngRegionHasRedInk(legend_png.raw, 298, 160, 302, 441));
+
+    // With on-line labels the legend is suppressed instead.
+    const lbl_leg_file = "m2d_contour_leglbl.png";
+    defer std.Io.Dir.cwd().deleteFile(std.testing.io, lbl_leg_file) catch {};
+    var lbl_leg = try cmdtest.run(std.testing.io, .{
+        .argv = &[_][]const u8{ zsat_path, "draw", "--out", lbl_leg_file, "-s", "e0:{m2d mode:contour, lines:[n:1, c:red, w:2, txt:[c:black, s:16]], legend:[txt:[c:black, s:12], border:[w:1, c:grey]]}" },
+        .stdin = "2 2 $ 0 1 0 1",
+    });
+    defer lbl_leg.deinit();
+    try testing.expectEqual(@as(u8, 0), lbl_leg.code);
+    var lbl_leg_png = try loadPngFile(lbl_leg_file);
+    defer lbl_leg_png.deinit();
+    try testing.expectEqual(@as(usize, 600), lbl_leg_png.img.width);
+    try testing.expectEqual(@as(usize, 600), lbl_leg_png.img.height);
+    try testing.expect(try pngRegionHasDarkInk(lbl_leg_png.raw, 306, 222, 332, 238));
 }
 
 test "zsat draw m2d contour level labels" {
@@ -2794,6 +2813,69 @@ test "zsat draw m2d contour level labels" {
     // Label color attributes are honored (blue text, no dark ink there).
     try testing.expect(try pngRegionHasBlueInk(blue_png.raw, 306, 222, 332, 238));
     try testing.expect(!try pngRegionHasDarkInk(blue_png.raw, 306, 222, 332, 238));
+}
+
+test "zsat draw m2d contour shades and level legend" {
+    const filenames = [_][]const u8{ "m2d_contour_shades.png", "m2d_contour_shade1.png", "m2d_contour_leg.png" };
+    defer for (filenames) |f| std.Io.Dir.cwd().deleteFile(std.testing.io, f) catch {};
+
+    var shades = try cmdtest.run(std.testing.io, .{
+        .argv = &[_][]const u8{ zsat_path, "draw", "--out", filenames[0], "-s", "e0:{m2d mode:contour, lines:[n:3, c:red, w:2]}" },
+        .stdin = "2 2 $ 0 2 0 2",
+    });
+    defer shades.deinit();
+    try testing.expectEqual(@as(u8, 0), shades.code);
+
+    var single = try cmdtest.run(std.testing.io, .{
+        .argv = &[_][]const u8{ zsat_path, "draw", "--out", filenames[1], "-s", "e0:{m2d mode:contour, lines:[n:1, c:red, w:2]}" },
+        .stdin = "2 2 $ 0 1 0 1",
+    });
+    defer single.deinit();
+    try testing.expectEqual(@as(u8, 0), single.code);
+
+    var leg = try cmdtest.run(std.testing.io, .{
+        .argv = &[_][]const u8{ zsat_path, "draw", "--out", filenames[2], "-s", "e0:{m2d mode:contour, lines:[n:3, c:red, w:2], legend:[txt:[c:black, s:12], border:[w:1, c:grey]]}" },
+        .stdin = "2 2 $ 0 2 0 2",
+    });
+    defer leg.deinit();
+    try testing.expectEqual(@as(u8, 0), leg.code);
+
+    var a_png = try loadPngFile(filenames[0]);
+    defer a_png.deinit();
+    var b_png = try loadPngFile(filenames[1]);
+    defer b_png.deinit();
+    var c_png = try loadPngFile(filenames[2]);
+    defer c_png.deinit();
+    const white = zigimg.color.Rgba32{ .r = 255, .g = 255, .b = 255, .a = 255 };
+    const pink = zigimg.color.Rgba32{ .r = 255, .g = 128, .b = 128, .a = 255 };
+    const red = zigimg.color.Rgba32{ .r = 255, .g = 0, .b = 0, .a = 255 };
+
+    // txt:none shades follow the exact grid formula: level 0.5 invisible,
+    // level 1.0 at 50% (pink), level 1.5 full red. n:1 is fully opaque.
+    try testing.expect(!try pngRegionHasRedInk(a_png.raw, 228, 200, 232, 400));
+    try testing.expectEqual(white, a_png.at(230, 300));
+    try testing.expectEqual(pink, a_png.at(300, 300));
+    try testing.expect(try pngRegionHasRedInk(a_png.raw, 368, 200, 372, 400));
+    try testing.expect(try pngRegionHasRedInk(b_png.raw, 298, 160, 303, 441));
+
+    // The contour level legend has one box per level with the exact value.
+    try testing.expect(c_png.img.width > 600);
+    try testing.expectEqual(@as(usize, 600), c_png.img.height);
+    try testing.expectEqual(red, c_png.at(600, 284));
+    try testing.expectEqual(pink, c_png.at(600, 300));
+    try testing.expectEqual(white, c_png.at(600, 316));
+    try testing.expect(try pngRegionHasDarkInk(c_png.raw, 618, 278, 645, 291));
+    try testing.expect(try pngRegionHasDarkInk(c_png.raw, 618, 294, 645, 307));
+    try testing.expect(try pngRegionHasDarkInk(c_png.raw, 618, 310, 645, 323));
+
+    // The matrix is unchanged by the legend.
+    var y: u32 = 20;
+    while (y < 580) : (y += 5) {
+        var x: u32 = 20;
+        while (x < 580) : (x += 5) {
+            try testing.expectEqual(a_png.at(x, y), c_png.at(x, y));
+        }
+    }
 }
 
 test "zsat draw with poly2d style" {

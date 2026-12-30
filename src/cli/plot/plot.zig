@@ -761,12 +761,17 @@ fn drawMatrix2dContour(context: *z2d.Context, io: std.Io, metrics: *text_metrics
     context.setLineJoinMode(.miter);
     context.setDashes(&.{});
     context.setDashOffset(0);
-    for (levels) |level| {
+    for (levels, 0..) |level, level_idx| {
         const segments = try contour.segmentsForLevel(std.heap.page_allocator, m.values, @as(usize, m.dim_row), @as(usize, m.dim_col), level);
         defer std.heap.page_allocator.free(segments);
-        context.setSourceToPixel(.{ .rgba = .{ .r = rgb.r, .g = rgb.g, .b = rgb.b, .a = 255 } });
-        context.setLineWidth(width);
-        if (segments.len > 0) {
+        // With on-line labels every line is opaque lines.c; with txt:none
+        // the levels use the exact grid shade formula so their shades match
+        // the legend boxes (lowest level transparent, highest full color).
+        const opacity: u8 = if (show_labels or levels.len == 1) 100 else @intCast(@as(u16, @intCast(level_idx)) * 100 / (levels.len - 1));
+        if (opacity > 0 and segments.len > 0) {
+            const rgba = try colors.premultiplyOpacity(rgb, opacity);
+            context.setSourceToPixel(.{ .rgba = .{ .r = rgba[0], .g = rgba[1], .b = rgba[2], .a = rgba[3] } });
+            context.setLineWidth(width);
             context.resetPath();
             for (segments) |s| {
                 try context.moveTo(origin_x + s.a.x * x_scale, origin_y - s.a.y * y_scale);
@@ -866,6 +871,9 @@ const LegendPlan = struct {
     fill_num: u8,
     range_min: f32,
     range_max: f32,
+    // Non-empty in contour mode with on-line labels off: one legend box per
+    // contour level, labeled with the exact level values.
+    contour_levels: []const f64,
     stroke: LineStyle,
     border: LineStyle,
 };
@@ -1041,19 +1049,31 @@ fn buildLegendPlan(context: *z2d.Context, io: std.Io, metrics: *text_metrics.Cac
 
         const style_idx = styleIndexForRow(parsed_data.datum.mappings, row_idx);
         const attrs = if (style_idx < parsed_data.styles.len) parsed_data.styles[style_idx].styleValue.attributes else null;
-        // The bucket-shade legend belongs to grid mode and is meaningless
-        // for contour lines.
+        // In contour mode with on-line labels the legend is suppressed;
+        // with txt:none the legend shows one shade box per contour level.
+        var contour_levels: []const f64 = &.{};
         if (attrs) |a| {
-            if ((a.mode orelse .grid) == .contour) continue;
+            if ((a.mode orelse .grid) == .contour) {
+                const lines = a.lines;
+                const show_labels = lines != null and lines.?.txt != null and lines.?.txt.?.enabled != false;
+                if (show_labels) continue;
+                const level_count: usize = if (lines) |l| l.n orelse contour.default_level_count else contour.default_level_count;
+                contour_levels = try contour.levels(alloc, range.min, range.max, level_count);
+                if (contour_levels.len == 0) continue;
+            }
         }
         var rgb: colors.Rgb = .{ .r = 0, .g = 0, .b = 0 };
         var fill_num: u8 = 2;
-        if (attrs) |a| {
+        if (contour_levels.len > 0) {
+            if (attrs.?.lines) |lines| {
+                if (lines.color) |c| rgb = colorNameToRGB(c);
+            }
+        } else if (attrs) |a| {
             if (a.fillColor) |fc| rgb = colorNameToRGB(fc.value);
             if (a.fillNum) |fn_| fill_num = fn_.value;
         }
 
-        const n: usize = @max(@as(usize, 2), @as(usize, fill_num));
+        const n: usize = if (contour_levels.len > 0) contour_levels.len else @max(@as(usize, 2), @as(usize, fill_num));
         const dx = @as(f64, @floatFromInt(legend.dx orelse 20)) * pixel_scale;
         const dy = @as(f64, @floatFromInt(legend.dy orelse 16)) * pixel_scale;
         const orientation: LegendOrientation = switch (legend.orientation orelse .right) {
@@ -1102,25 +1122,43 @@ fn buildLegendPlan(context: *z2d.Context, io: std.Io, metrics: *text_metrics.Cac
 
         var labels: []const LegendLabel = &.{};
         if (show_labels) {
-            const use_middle = try legendUsesMiddleLabels(alloc, m.values, min_val, max_val, n);
-            const count: usize = if (use_middle) n else n + 1;
-            var out = try alloc.alloc(LegendLabel, count);
-            for (0..count) |k| {
-                const value: f64 = if (count <= 1) min_val else if (k == 0) min_val else if (k == count - 1) max_val else min_val + @as(f64, @floatFromInt(k)) * (max_val - min_val) / @as(f64, @floatFromInt(count - 1));
-                const text = try formatLegendValue(alloc, value);
-                const ink = metrics.get(io, active_font, label_size, text, .{
-                    .x0 = 0,
-                    .x1 = label_size * 0.6 * @as(f64, @floatFromInt(text.len)),
-                    .y0 = 0,
-                    .y1 = label_size * 0.4,
-                });
-                const pos = if (is_vertical)
-                    (if (use_middle) stack_h - (@as(f64, @floatFromInt(k)) + 0.5) * dy else stack_h - @as(f64, @floatFromInt(k)) * dy)
-                else
-                    (if (use_middle) (@as(f64, @floatFromInt(k)) + 0.5) * dx else @as(f64, @floatFromInt(k)) * dx);
-                out[k] = .{ .pos = pos, .text = text, .ink = ink };
+            if (contour_levels.len > 0) {
+                // One label per contour level, at its box's middle, with the
+                // exact level value (min at bottom/left, max at top/right).
+                var out = try alloc.alloc(LegendLabel, contour_levels.len);
+                for (contour_levels, 0..) |level, k| {
+                    const text = try formatLegendValue(alloc, level);
+                    const ink = metrics.get(io, active_font, label_size, text, .{
+                        .x0 = 0,
+                        .x1 = label_size * 0.6 * @as(f64, @floatFromInt(text.len)),
+                        .y0 = 0,
+                        .y1 = label_size * 0.4,
+                    });
+                    const pos = if (is_vertical) stack_h - (@as(f64, @floatFromInt(k)) + 0.5) * dy else (@as(f64, @floatFromInt(k)) + 0.5) * dx;
+                    out[k] = .{ .pos = pos, .text = text, .ink = ink };
+                }
+                labels = out;
+            } else {
+                const use_middle = try legendUsesMiddleLabels(alloc, m.values, min_val, max_val, n);
+                const count: usize = if (use_middle) n else n + 1;
+                var out = try alloc.alloc(LegendLabel, count);
+                for (0..count) |k| {
+                    const value: f64 = if (count <= 1) min_val else if (k == 0) min_val else if (k == count - 1) max_val else min_val + @as(f64, @floatFromInt(k)) * (max_val - min_val) / @as(f64, @floatFromInt(count - 1));
+                    const text = try formatLegendValue(alloc, value);
+                    const ink = metrics.get(io, active_font, label_size, text, .{
+                        .x0 = 0,
+                        .x1 = label_size * 0.6 * @as(f64, @floatFromInt(text.len)),
+                        .y0 = 0,
+                        .y1 = label_size * 0.4,
+                    });
+                    const pos = if (is_vertical)
+                        (if (use_middle) stack_h - (@as(f64, @floatFromInt(k)) + 0.5) * dy else stack_h - @as(f64, @floatFromInt(k)) * dy)
+                    else
+                        (if (use_middle) (@as(f64, @floatFromInt(k)) + 0.5) * dx else @as(f64, @floatFromInt(k)) * dx);
+                    out[k] = .{ .pos = pos, .text = text, .ink = ink };
+                }
+                labels = out;
             }
-            labels = out;
         }
 
         return LegendPlan{
@@ -1143,6 +1181,7 @@ fn buildLegendPlan(context: *z2d.Context, io: std.Io, metrics: *text_metrics.Cac
             .fill_num = fill_num,
             .range_min = range.min,
             .range_max = range.max,
+            .contour_levels = contour_levels,
             .stroke = stroke,
             .border = border,
         };
@@ -1226,7 +1265,7 @@ fn drawLegend(context: *z2d.Context, parsed_data: anytype, plan: LegendPlan, bou
     const legend = m2dLegendOfRow(parsed_data.styles, parsed_data.datum.mappings, row_idx) orelse return;
     const style_idx = styleIndexForRow(parsed_data.datum.mappings, row_idx);
     const attrs = if (style_idx < parsed_data.styles.len) parsed_data.styles[style_idx].styleValue.attributes else null;
-    const n: usize = @max(@as(usize, 2), @as(usize, plan.fill_num));
+    const n: usize = if (plan.contour_levels.len > 0) plan.contour_levels.len else @max(@as(usize, 2), @as(usize, plan.fill_num));
 
     const cb = legendContentBounds(plan);
     const frame_w = (cb.x1 - cb.x0) + 2.0 * plan.pad;
@@ -1256,7 +1295,7 @@ fn drawLegend(context: *z2d.Context, parsed_data: anytype, plan: LegendPlan, bou
     const is_vertical = plan.orientation == .left or plan.orientation == .right;
 
     for (0..n) |i| {
-        const opacity: u8 = @intCast(@as(u16, @intCast(i)) * 100 / (n - 1));
+        const opacity: u8 = if (n == 1) 100 else @intCast(@as(u16, @intCast(i)) * 100 / (n - 1));
         const rgba = try colors.premultiplyOpacity(plan.fill_rgb, opacity);
         const bx = @round(if (is_vertical) stack_x else stack_x + @as(f64, @floatFromInt(i)) * plan.box_w);
         const by = @round(if (is_vertical) stack_y + @as(f64, @floatFromInt(n - 1 - i)) * plan.box_h else stack_y);
