@@ -817,10 +817,22 @@ fn drawMatrix2dContour(context: *z2d.Context, io: std.Io, metrics: *text_metrics
                     ny = -ny;
                 }
                 const offset = label_size + 2.0 * pixel_scale;
-                for (crossings) |p| {
-                    const cx = origin_x + p.x * x_scale + nx * offset;
-                    const cy = origin_y - p.y * y_scale + ny * offset;
-                    context.showText(text, cx - ink.midX(), cy - ink.midY()) catch {};
+                for (crossings) |c| {
+                    const cx = origin_x + c.p.x * x_scale + nx * offset;
+                    const cy = origin_y - c.p.y * y_scale + ny * offset;
+                    switch (txt.?.tilt) {
+                        .normal => context.showText(text, cx - ink.midX(), cy - ink.midY()) catch {},
+                        .tangent, .orthogonal => {
+                            // Rotate around the label center, then undo the
+                            // transform (z2d has no save/restore).
+                            const tilt_angle = std.math.atan2(-c.dir.y * y_scale, c.dir.x * x_scale) + @as(f64, if (txt.?.tilt == .orthogonal) std.math.pi / 2.0 else 0.0);
+                            context.translate(cx, cy);
+                            context.rotate(tilt_angle);
+                            context.showText(text, -ink.midX(), -ink.midY()) catch {};
+                            context.rotate(-tilt_angle);
+                            context.translate(-cx, -cy);
+                        },
+                    }
                 }
             }
         }

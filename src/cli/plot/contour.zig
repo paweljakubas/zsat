@@ -249,6 +249,13 @@ test "too few samples or mismatched dimensions yield no segments" {
     }
 }
 
+pub const Crossing = struct {
+    p: Point,
+    /// Unit direction of the contour segment at the crossing (data space),
+    /// used for tangent and orthogonal label rotation.
+    dir: Point,
+};
+
 /// Finds the points where the line through `center` in direction `dir` (the
 /// virtual clock line through the plot middle) crosses the given contour
 /// segments. Every crossing with segment parameter u in [0, 1] is returned,
@@ -257,9 +264,9 @@ test "too few samples or mismatched dimensions yield no segments" {
 /// When there are no proper crossings but a segment is collinear with the
 /// clock line, the midpoint of the longest collinear segment is returned
 /// instead, so a contour lying on the clock line still gets one label.
-pub fn clockCrossings(alloc: std.mem.Allocator, segments: []const Segment, center: Point, dir: Point) ![]Point {
+pub fn clockCrossings(alloc: std.mem.Allocator, segments: []const Segment, center: Point, dir: Point) ![]Crossing {
     const dir_len = @sqrt(dir.x * dir.x + dir.y * dir.y);
-    if (dir_len == 0) return alloc.alloc(Point, 0);
+    if (dir_len == 0) return alloc.alloc(Crossing, 0);
     const dx = dir.x / dir_len;
     const dy = dir.y / dir_len;
     // Must stay well above the on-level epsilon (~1e-9) used in segment
@@ -267,10 +274,11 @@ pub fn clockCrossings(alloc: std.mem.Allocator, segments: []const Segment, cente
     // crossings at an endpoint instead of the collinear midpoint.
     const tol = 1e-6;
 
-    var out: std.ArrayList(Point) = .empty;
+    var out: std.ArrayList(Crossing) = .empty;
     errdefer out.deinit(alloc);
     var best_len: f64 = 0;
     var best_mid = Point{ .x = 0, .y = 0 };
+    var best_dir = Point{ .x = 0, .y = 0 };
     for (segments) |s| {
         const sx = s.b.x - s.a.x;
         const sy = s.b.y - s.a.y;
@@ -285,25 +293,26 @@ pub fn clockCrossings(alloc: std.mem.Allocator, segments: []const Segment, cente
                 const p = Point{ .x = s.a.x + uc * sx, .y = s.a.y + uc * sy };
                 var duplicate = false;
                 for (out.items) |q| {
-                    if (@abs(p.x - q.x) < 1e-6 and @abs(p.y - q.y) < 1e-6) {
+                    if (@abs(p.x - q.p.x) < 1e-6 and @abs(p.y - q.p.y) < 1e-6) {
                         duplicate = true;
                         break;
                     }
                 }
-                if (!duplicate) try out.append(alloc, p);
+                if (!duplicate) try out.append(alloc, .{ .p = p, .dir = if (seg_len > 0) .{ .x = sx / seg_len, .y = sy / seg_len } else .{ .x = 0, .y = 0 } });
             }
         } else {
             const col = (s.a.x - center.x) * sy - (s.a.y - center.y) * sx;
             if (@abs(col) <= tol * @max(1.0, seg_len) and seg_len > best_len) {
                 best_len = seg_len;
                 best_mid = .{ .x = (s.a.x + s.b.x) * 0.5, .y = (s.a.y + s.b.y) * 0.5 };
+                best_dir = .{ .x = sx / seg_len, .y = sy / seg_len };
             }
         }
     }
     if (out.items.len > 0 or best_len == 0) return out.toOwnedSlice(alloc);
     out.deinit(alloc);
-    const single = try alloc.alloc(Point, 1);
-    single[0] = best_mid;
+    const single = try alloc.alloc(Crossing, 1);
+    single[0] = .{ .p = best_mid, .dir = best_dir };
     return single;
 }
 
@@ -316,7 +325,7 @@ test "clockCrossings collinear contour falls back to the longest segment midpoin
     const pts = try clockCrossings(a, &segments, .{ .x = 1, .y = 1 }, .{ .x = 0, .y = 1 });
     defer a.free(pts);
     try testing.expectEqual(@as(usize, 1), pts.len);
-    try testing.expect(pointsClose(pts[0], .{ .x = 1, .y = 1.25 }));
+    try testing.expect(pointsClose(pts[0].p, .{ .x = 1, .y = 1.25 }));
 }
 
 test "clockCrossings horizontal clock line crosses each vertical segment" {
@@ -328,8 +337,8 @@ test "clockCrossings horizontal clock line crosses each vertical segment" {
     const pts = try clockCrossings(a, &segments, .{ .x = 1, .y = 1 }, .{ .x = 1, .y = 0 });
     defer a.free(pts);
     try testing.expectEqual(@as(usize, 2), pts.len);
-    try testing.expect(pointsClose(pts[0], .{ .x = 0.75, .y = 1.0 }));
-    try testing.expect(pointsClose(pts[1], .{ .x = 1.25, .y = 1.0 }));
+    try testing.expect(pointsClose(pts[0].p, .{ .x = 0.75, .y = 1.0 }));
+    try testing.expect(pointsClose(pts[1].p, .{ .x = 1.25, .y = 1.0 }));
 }
 
 test "clockCrossings parallel but not collinear yields nothing" {
@@ -346,7 +355,7 @@ test "clockCrossings diagonal clock line" {
     const pts = try clockCrossings(a, &segments, .{ .x = 1, .y = 1 }, .{ .x = 1, .y = 1 });
     defer a.free(pts);
     try testing.expectEqual(@as(usize, 1), pts.len);
-    try testing.expect(pointsClose(pts[0], .{ .x = 1.25, .y = 1.25 }));
+    try testing.expect(pointsClose(pts[0].p, .{ .x = 1.25, .y = 1.25 }));
 }
 
 test "clockCrossings deduplicates shared segment endpoints" {
@@ -358,5 +367,5 @@ test "clockCrossings deduplicates shared segment endpoints" {
     const pts = try clockCrossings(a, &segments, .{ .x = 1, .y = 1 }, .{ .x = 0, .y = 1 });
     defer a.free(pts);
     try testing.expectEqual(@as(usize, 1), pts.len);
-    try testing.expect(pointsClose(pts[0], .{ .x = 1.0, .y = 1.0 }));
+    try testing.expect(pointsClose(pts[0].p, .{ .x = 1.0, .y = 1.0 }));
 }

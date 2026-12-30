@@ -2933,6 +2933,78 @@ test "zsat draw m2d contour clock labels" {
     }
 }
 
+fn darkInkBBox(png: *const LoadedPng, x0: u32, y0: u32, x1: u32, y1: u32) ?[4]u32 {
+    var min_x: u32 = x1;
+    var min_y: u32 = y1;
+    var max_x: u32 = x0;
+    var max_y: u32 = y0;
+    var found = false;
+    var y = y0;
+    while (y < y1 and y < png.img.height) : (y += 1) {
+        var x = x0;
+        while (x < x1 and x < png.img.width) : (x += 1) {
+            const px = png.at(x, y);
+            if (px.r < 220 and px.g < 220 and px.b < 220) {
+                found = true;
+                min_x = @min(min_x, x);
+                min_y = @min(min_y, y);
+                max_x = @max(max_x, x);
+                max_y = @max(max_y, y);
+            }
+        }
+    }
+    if (!found) return null;
+    return .{ min_x, min_y, max_x, max_y };
+}
+
+test "zsat draw m2d contour tangent and orthogonal labels" {
+    // 12t: vertical text beside the vertical contour at x = 300, 12o:
+    // horizontal text there (orthogonal to a vertical line).
+    const cases = [_]struct {
+        file: []const u8,
+        style: []const u8,
+        stdin: []const u8,
+        region: [4]u32,
+        tall: bool,
+        multi: bool,
+    }{
+        .{ .file = "m2d_tilt_12t.png", .style = "e0:{m2d mode:contour, lines:[n:1, c:red, w:2, txt:[c:black, s:16, o:12t]]}", .stdin = "2 2 $ 0 1 0 1", .region = .{ 300, 200, 340, 260 }, .tall = true, .multi = false },
+        .{ .file = "m2d_tilt_12o.png", .style = "e0:{m2d mode:contour, lines:[n:1, c:red, w:2, txt:[c:black, s:16, o:12o]]}", .stdin = "2 2 $ 0 1 0 1", .region = .{ 300, 200, 340, 260 }, .tall = false, .multi = false },
+        .{ .file = "m2d_tilt_3t.png", .style = "e0:{m2d mode:contour, lines:[n:3, c:red, w:2, txt:[c:black, s:16, o:3t]]}", .stdin = "2 2 $ 0 1 0 1", .region = .{ 288, 260, 312, 304 }, .tall = true, .multi = true },
+        .{ .file = "m2d_tilt_3o.png", .style = "e0:{m2d mode:contour, lines:[n:3, c:red, w:2, txt:[c:black, s:16, o:3o]]}", .stdin = "2 2 $ 0 1 0 1", .region = .{ 288, 260, 312, 304 }, .tall = false, .multi = true },
+    };
+    for (cases) |c| {
+        defer std.Io.Dir.cwd().deleteFile(std.testing.io, c.file) catch {};
+        var result = try cmdtest.run(std.testing.io, .{
+            .argv = &[_][]const u8{ zsat_path, "draw", "--out", c.file, "-s", c.style },
+            .stdin = c.stdin,
+        });
+        defer result.deinit();
+        try testing.expectEqual(@as(u8, 0), result.code);
+        var png = try loadPngFile(c.file);
+        defer png.deinit();
+        const bbox = darkInkBBox(&png, c.region[0], c.region[1], c.region[2], c.region[3]) orelse return error.TestExpectedEqual;
+        const w = bbox[2] - bbox[0];
+        const h = bbox[3] - bbox[1];
+        if (c.tall) {
+            try testing.expect(h > w);
+        } else {
+            try testing.expect(w > h);
+        }
+        if (c.multi) {
+            const left = darkInkBBox(&png, 210, 260, 250, 304).?;
+            const right = darkInkBBox(&png, 350, 260, 392, 304).?;
+            if (c.tall) {
+                try testing.expect(left[3] - left[1] > left[2] - left[0]);
+                try testing.expect(right[3] - right[1] > right[2] - right[0]);
+            } else {
+                try testing.expect(left[2] - left[0] > left[3] - left[1]);
+                try testing.expect(right[2] - right[0] > right[3] - right[1]);
+            }
+        }
+    }
+}
+
 test "zsat draw with poly2d style" {
     defer cleanupOutputFiles();
     const argv = &[_][]const u8{ zsat_path, "draw", "--out", "/dev/null", "-s", "e0:{poly2d fill:[c:red, o:50]}", "-o", "(pt) -> pt" };
