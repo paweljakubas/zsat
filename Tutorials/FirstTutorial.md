@@ -11,6 +11,7 @@
 - [Point2d data and its characteristic](#point2d-data-and-its-characteristic)
 - [Polygon2d](#polygon2d)
 - [Matrix2d](#matrix2d)
+- [Matrix2d contour](#matrix2d-contour)
 - [Persistent styles](#persistent-styles)
 - [Combination opportunities](#combination-opportunities)
 - [Exploring the tool through help](#exploring-the-tool-through-help)
@@ -1080,6 +1081,42 @@ echo '10 15 $ 5 5 1 2 1 5 3 1 5 5 4 0 5 0 4 3 1 4 0 5 0 4 2 5 3 5 1 5 3 3 2 4 4 
   | zsat draw -s 'e0:{m2d fill:[c:steelblue, n:2], line:[s:1, c:grey], legend:[dx:30, dy:36, o:right, txt:[c:black, s:22], border:[s:10, w:1, c:grey]]}'
 ```
 <img src="fig79.png" width="332" style="border: 2px solid grey;">
+
+## Matrix2d contour
+
+<u>`mode:grid` is the default</u> and draws the shaded cells shown above. `mode:contour` instead draws contour lines through the cell values: each cell is sampled at its center, and every group of four neighboring samples is split into four triangles around their mean center (a saddle cell needs no preferred diagonal). Contour crossings are found by linear interpolation along the triangle edges, in the spirit of the [PDAS contour algorithm](https://www.pdas.com/conplot.html). The `lines` block selects the level count `n` (default `5`, minimum `1`), the line color `c` (default `black`), and the line width `w` in pixels (default `1`):
+
+```bash
+echo '4 4 $ 0 0 0 0 0 1 1 0 0 1 1 0 0 0 0 0' | zsat draw -s 'e0:{m2d mode:contour, lines:[n:3, c:red, w:2]}'
+```
+
+With `txt:none` (the default), every level uses the exact grid shade formula (lowest level transparent, highest full color), and the `legend:[...]` block shows one shade box per level with its exact value (here `0.25`, `0.5`, `0.75`):
+
+```bash
+echo '4 4 $ 0 0 0 0 0 1 1 0 0 1 1 0 0 0 0 0' | zsat draw -s 'e0:{m2d mode:contour, lines:[n:3, c:red, w:2], legend:[txt:[c:black, s:12], border:[w:1, c:grey]]}'
+```
+<img src="fig80.png" width="332" style="border: 2px solid grey;">
+
+With `txt` present, each level value is printed where a virtual clock line through the plot center crosses its contour. The default is `o:12`, the vertical center line (all lines are then opaque `c`, and the legend is suppressed):
+
+```bash
+echo '4 4 $ 0 0 0 0 0 1 1 0 0 1 1 0 0 0 0 0' | zsat draw -s 'e0:{m2d mode:contour, lines:[n:3, c:red, w:2, txt:[c:black, s:16]]}'
+```
+<img src="fig81.png" width="332" style="border: 2px solid grey;">
+
+`o` takes a clock hour from `1` to `12`: `12` and `6` give the vertical center line, `3` and `9` the horizontal one, and every other hour a diagonal line through the center:
+
+```bash
+echo '4 4 $ 0 0 0 0 0 1 1 0 0 1 1 0 0 0 0 0' | zsat draw -s 'e0:{m2d mode:contour, lines:[n:3, c:red, w:2, txt:[c:black, s:16, o:3]]}'
+```
+<img src="fig82.png" width="332" style="border: 2px solid grey;">
+
+A suffix rotates the text at the crossing: `t` makes it tangent to the contour direction, `o` makes it orthogonal. With no suffix the text is normal (not tilted). Opacity is set with `opacity:N` (the `o` attribute itself means the clock hour, not opacity):
+
+```bash
+echo '4 4 $ 0 0 0 0 0 1 1 0 0 1 1 0 0 0 0 0' | zsat draw -s 'e0:{m2d mode:contour, lines:[n:3, c:red, w:2, txt:[c:black, s:16, o:12t]]}'
+```
+<img src="fig83.png" width="332" style="border: 2px solid grey;">
 
 ## Persistent styles
 

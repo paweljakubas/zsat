@@ -43,7 +43,7 @@ When `--out` is specified, irrespective of the terminal, output goes to file.
 ```bash
 $ zsat --help
 Zig-powered science animation and plot command line tool
-v0.4.0
+v0.5.0
 
 Usage: zsat [options]
 
@@ -133,7 +133,7 @@ Tip: Use `echo -e` instead of `echo` to ensure newlines are properly interpreted
 | 0.2.0 | ✅ vector, line, persistance, text, axis, border, background, one-arg parameter combinators (hook, train), compose, power |
 | 0.3.0 | ✅ polygons |
 | 0.4.0 | ✅ matrix2d grid (shades, cell values, legend) |
-| 0.5.0 | matrix2d contour |
+| 0.5.0 | ✅ matrix2d contour (levels, shades, legend, clock-line labels with tangent/orthogonal rotation) |
 | 0.6.0 | animations |
 | 0.7.0 | curves |
 | 0.8.0 | multi-styles for `all` |
