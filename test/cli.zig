@@ -2727,6 +2727,75 @@ test "zsat draw m2d contour ramp and levels" {
     try testing.expect(try pngRegionHasRedInk(legend_png.raw, 298, 160, 302, 441));
 }
 
+test "zsat draw m2d contour level labels" {
+    const filenames = [_][]const u8{ "m2d_contour_lbl.png", "m2d_contour_nolbl.png", "m2d_contour_lbl3.png", "m2d_contour_lbl_blue.png", "m2d_contour_lbl_none.png" };
+    defer for (filenames) |f| std.Io.Dir.cwd().deleteFile(std.testing.io, f) catch {};
+
+    var labeled = try cmdtest.run(std.testing.io, .{
+        .argv = &[_][]const u8{ zsat_path, "draw", "--out", filenames[0], "-s", "e0:{m2d mode:contour, lines:[n:1, c:red, w:2, txt:[c:black, s:16]]}" },
+        .stdin = "2 2 $ 0 1 0 1",
+    });
+    defer labeled.deinit();
+    try testing.expectEqual(@as(u8, 0), labeled.code);
+
+    var unlabeled = try cmdtest.run(std.testing.io, .{
+        .argv = &[_][]const u8{ zsat_path, "draw", "--out", filenames[1], "-s", "e0:{m2d mode:contour, lines:[n:1, c:red, w:2]}" },
+        .stdin = "2 2 $ 0 1 0 1",
+    });
+    defer unlabeled.deinit();
+    try testing.expectEqual(@as(u8, 0), unlabeled.code);
+
+    var multi = try cmdtest.run(std.testing.io, .{
+        .argv = &[_][]const u8{ zsat_path, "draw", "--out", filenames[2], "-s", "e0:{m2d mode:contour, lines:[n:3, c:red, w:2, txt:[c:black, s:16]]}" },
+        .stdin = "2 2 $ 0 2 0 2",
+    });
+    defer multi.deinit();
+    try testing.expectEqual(@as(u8, 0), multi.code);
+
+    var blue = try cmdtest.run(std.testing.io, .{
+        .argv = &[_][]const u8{ zsat_path, "draw", "--out", filenames[3], "-s", "e0:{m2d mode:contour, lines:[n:1, c:red, w:2, txt:[c:blue, s:16]]}" },
+        .stdin = "2 2 $ 0 1 0 1",
+    });
+    defer blue.deinit();
+    try testing.expectEqual(@as(u8, 0), blue.code);
+
+    var txt_none = try cmdtest.run(std.testing.io, .{
+        .argv = &[_][]const u8{ zsat_path, "draw", "--out", filenames[4], "-s", "e0:{m2d mode:contour, lines:[n:1, c:red, w:2, txt:none]}" },
+        .stdin = "2 2 $ 0 1 0 1",
+    });
+    defer txt_none.deinit();
+    try testing.expectEqual(@as(u8, 0), txt_none.code);
+
+    var lbl_png = try loadPngFile(filenames[0]);
+    defer lbl_png.deinit();
+    var nolbl_png = try loadPngFile(filenames[1]);
+    defer nolbl_png.deinit();
+    var multi_png = try loadPngFile(filenames[2]);
+    defer multi_png.deinit();
+    var blue_png = try loadPngFile(filenames[3]);
+    defer blue_png.deinit();
+    var none_png = try loadPngFile(filenames[4]);
+    defer none_png.deinit();
+
+    // Level 0.5: the longest segment is the vertical line x = 300 from
+    // (300,160) to (300,300), so "0.5" is centered 18px to its right at
+    // (318, 230). txt is off by default and with txt:none.
+    try testing.expect(try pngRegionHasDarkInk(lbl_png.raw, 306, 222, 332, 238));
+    try testing.expect(try pngRegionHasRedInk(lbl_png.raw, 298, 160, 303, 300));
+    try testing.expect(!try pngRegionHasDarkInk(nolbl_png.raw, 305, 20, 580, 580));
+    try testing.expect(!try pngRegionHasDarkInk(none_png.raw, 305, 20, 580, 580));
+
+    // Three levels, each labeled beside its longest segment:
+    // 0.5 -> (248, 300), 1 -> (318, 230), 1.5 -> (388, 300).
+    try testing.expect(try pngRegionHasDarkInk(multi_png.raw, 236, 292, 260, 308));
+    try testing.expect(try pngRegionHasDarkInk(multi_png.raw, 306, 222, 332, 238));
+    try testing.expect(try pngRegionHasDarkInk(multi_png.raw, 376, 292, 402, 308));
+
+    // Label color attributes are honored (blue text, no dark ink there).
+    try testing.expect(try pngRegionHasBlueInk(blue_png.raw, 306, 222, 332, 238));
+    try testing.expect(!try pngRegionHasDarkInk(blue_png.raw, 306, 222, 332, 238));
+}
+
 test "zsat draw with poly2d style" {
     defer cleanupOutputFiles();
     const argv = &[_][]const u8{ zsat_path, "draw", "--out", "/dev/null", "-s", "e0:{poly2d fill:[c:red, o:50]}", "-o", "(pt) -> pt" };

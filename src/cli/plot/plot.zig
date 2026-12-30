@@ -651,7 +651,7 @@ fn drawMatrix2d(context: *z2d.Context, io: std.Io, metrics: *text_metrics.Cache,
 
     if (sv.attributes) |attrs| {
         if ((attrs.mode orelse .grid) == .contour) {
-            try drawMatrix2dContour(context, attrs, m, range, origin_x, origin_y, x_scale, y_scale, pixel_scale);
+            try drawMatrix2dContour(context, io, metrics, attrs, m, range, origin_x, origin_y, x_scale, y_scale, pixel_scale, active_font);
             return;
         }
     }
@@ -743,17 +743,20 @@ fn drawMatrix2d(context: *z2d.Context, io: std.Io, metrics: *text_metrics.Cache,
 /// cells. `lines` selects the level count, color, and pixel width; levels
 /// and segments come from the contour module in matrix data coordinates,
 /// which share the grid's data-to-device transform.
-fn drawMatrix2dContour(context: *z2d.Context, attrs: anytype, m: anytype, range: anytype, origin_x: f64, origin_y: f64, x_scale: f64, y_scale: f64, pixel_scale: f64) !void {
+fn drawMatrix2dContour(context: *z2d.Context, io: std.Io, metrics: *text_metrics.Cache, attrs: anytype, m: anytype, range: anytype, origin_x: f64, origin_y: f64, x_scale: f64, y_scale: f64, pixel_scale: f64, active_font: []const u8) !void {
     const lines = attrs.lines;
     const n: usize = if (lines) |l| l.n orelse contour.default_level_count else contour.default_level_count;
     const rgb = if (lines) |l| colorNameToRGB(l.color orelse .black) else colors.Rgb{ .r = 0, .g = 0, .b = 0 };
     const width = @as(f64, @floatFromInt(if (lines) |l| l.width orelse 1 else 1)) * pixel_scale;
+    const txt = if (lines) |l| l.txt else null;
+    const show_labels = txt != null and txt.?.enabled != false;
+    const label_size = @as(f64, @floatFromInt(if (txt) |t| t.size orelse 16 else 16)) * pixel_scale;
+    const label_rgb = if (txt) |t| colorNameToRGB(t.color orelse .black) else colors.Rgb{ .r = 0, .g = 0, .b = 0 };
+    const label_opacity: u8 = if (txt) |t| t.opacity orelse 100 else 100;
     const levels = try contour.levels(std.heap.page_allocator, range.min, range.max, n);
     defer std.heap.page_allocator.free(levels);
     if (levels.len == 0) return;
 
-    context.setSourceToPixel(.{ .rgba = .{ .r = rgb.r, .g = rgb.g, .b = rgb.b, .a = 255 } });
-    context.setLineWidth(width);
     context.setLineCapMode(.butt);
     context.setLineJoinMode(.miter);
     context.setDashes(&.{});
@@ -761,13 +764,75 @@ fn drawMatrix2dContour(context: *z2d.Context, attrs: anytype, m: anytype, range:
     for (levels) |level| {
         const segments = try contour.segmentsForLevel(std.heap.page_allocator, m.values, @as(usize, m.dim_row), @as(usize, m.dim_col), level);
         defer std.heap.page_allocator.free(segments);
-        if (segments.len == 0) continue;
-        context.resetPath();
-        for (segments) |s| {
-            try context.moveTo(origin_x + s.a.x * x_scale, origin_y - s.a.y * y_scale);
-            try context.lineTo(origin_x + s.b.x * x_scale, origin_y - s.b.y * y_scale);
+        context.setSourceToPixel(.{ .rgba = .{ .r = rgb.r, .g = rgb.g, .b = rgb.b, .a = 255 } });
+        context.setLineWidth(width);
+        if (segments.len > 0) {
+            context.resetPath();
+            for (segments) |s| {
+                try context.moveTo(origin_x + s.a.x * x_scale, origin_y - s.a.y * y_scale);
+                try context.lineTo(origin_x + s.b.x * x_scale, origin_y - s.b.y * y_scale);
+            }
+            try context.stroke();
         }
-        try context.stroke();
+        if (show_labels and segments.len > 0) {
+            const text = try formatLegendValue(std.heap.page_allocator, level);
+            defer std.heap.page_allocator.free(text);
+            const ink = metrics.get(io, active_font, label_size, text, .{
+                .x0 = 0,
+                .x1 = label_size * 0.6 * @as(f64, @floatFromInt(text.len)),
+                .y0 = 0,
+                .y1 = label_size * 0.4,
+            });
+            // The label goes beside the midpoint of the level's longest
+            // segment (measured in device pixels), offset perpendicular to
+            // it, preferring the upper side, then the right side.
+            var best_len: f64 = 0;
+            var ax: f64 = 0;
+            var ay: f64 = 0;
+            var bx: f64 = 0;
+            var by: f64 = 0;
+            for (segments) |s| {
+                const sax = origin_x + s.a.x * x_scale;
+                const say = origin_y - s.a.y * y_scale;
+                const sbx = origin_x + s.b.x * x_scale;
+                const sby = origin_y - s.b.y * y_scale;
+                const dx = sbx - sax;
+                const dy = sby - say;
+                const len = @sqrt(dx * dx + dy * dy);
+                if (len > best_len) {
+                    best_len = len;
+                    ax = sax;
+                    ay = say;
+                    bx = sbx;
+                    by = sby;
+                }
+            }
+            if (best_len > 0) {
+                const dx = bx - ax;
+                const dy = by - ay;
+                var nx = -dy / best_len;
+                var ny = dx / best_len;
+                // Near-axis segments can have a tiny nonzero normal
+                // component from the on-level epsilon, so treat |ny| below
+                // 1e-6 as zero instead of letting it pick a random side.
+                if (ny > 1e-6 or (@abs(ny) <= 1e-6 and nx < 0)) {
+                    nx = -nx;
+                    ny = -ny;
+                }
+                const offset = label_size + 2.0 * pixel_scale;
+                const cx = (ax + bx) * 0.5 + nx * offset;
+                const cy = (ay + by) * 0.5 + ny * offset;
+                const alpha: u16 = @intCast(@as(u16, label_opacity) * 255 / 100);
+                context.setSourceToPixel(.{ .rgba = .{
+                    .r = @intCast(@as(u16, label_rgb.r) * alpha / 255),
+                    .g = @intCast(@as(u16, label_rgb.g) * alpha / 255),
+                    .b = @intCast(@as(u16, label_rgb.b) * alpha / 255),
+                    .a = @intCast(alpha),
+                } });
+                context.setFontSize(label_size);
+                context.showText(text, cx - ink.midX(), cy - ink.midY()) catch {};
+            }
+        }
     }
 }
 
@@ -914,6 +979,17 @@ fn chooseActiveFont(parsed_data: anytype) []const u8 {
                 }
             }
         }
+        const style_idx = styleIndexForRow(parsed_data.datum.mappings, row_idx);
+        const attrs = if (style_idx < parsed_data.styles.len) parsed_data.styles[style_idx].styleValue.attributes else null;
+        if (attrs) |a| {
+            if (a.lines) |lines| {
+                if (lines.txt) |t| {
+                    if (t.font) |f| {
+                        if (!std.mem.eql(u8, f, "default")) active_font = f;
+                    }
+                }
+            }
+        }
     }
     return active_font;
 }
@@ -922,6 +998,15 @@ fn legendNeedsFont(parsed_data: anytype) bool {
     for (parsed_data.inputs.input, 0..) |_, row_idx| {
         if (!isM2dStyle(parsed_data.styles, parsed_data.datum.mappings, row_idx)) continue;
         if (m2dTxtOfRow(parsed_data.styles, parsed_data.datum.mappings, row_idx)) |_| return true;
+        const style_idx = styleIndexForRow(parsed_data.datum.mappings, row_idx);
+        const attrs = if (style_idx < parsed_data.styles.len) parsed_data.styles[style_idx].styleValue.attributes else null;
+        if (attrs) |a| {
+            if (a.lines) |lines| {
+                if (lines.txt) |t| {
+                    if (t.enabled != false) return true;
+                }
+            }
+        }
         if (m2dLegendOfRow(parsed_data.styles, parsed_data.datum.mappings, row_idx)) |legend| {
             if (legend.txt) |t| {
                 if (t.enabled != false) return true;
