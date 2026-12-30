@@ -2125,6 +2125,9 @@ test "zsat draw m2d style --help" {
     try testing.expect(std.mem.containsAtLeast(u8, result.stdout, 1, "w:N"));
     try testing.expect(std.mem.containsAtLeast(u8, result.stdout, 1, "s:N"));
     try testing.expect(std.mem.containsAtLeast(u8, result.stdout, 1, "opacity:N"));
+    try testing.expect(std.mem.containsAtLeast(u8, result.stdout, 1, "mode:grid|contour"));
+    try testing.expect(std.mem.containsAtLeast(u8, result.stdout, 1, "lines:[n:N, c:COLOR, w:PIXELS, txt:[...]]"));
+    try testing.expect(std.mem.containsAtLeast(u8, result.stdout, 1, "o:CLOCK"));
     // Matrix style help documents fill, cell border line, value text, legend, and defaults.
 }
 

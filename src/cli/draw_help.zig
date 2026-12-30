@@ -795,6 +795,15 @@ pub const m2d_help =
     \\  buckets. The highest bucket gets full fill color, the lowest gets
     \\  opacity 0, and intermediate buckets get evenly spaced opacity.
     \\
+    \\CONTOUR:
+    \\  `mode:contour` draws contour lines through cell values instead of shaded
+    \\  cells: `lines:[n:N, c:COLOR, w:PIXELS]` sets level count, color, and width.
+    \\  With `txt` in `lines`, level values are labeled where a virtual clock
+    \\  line through the plot center crosses each contour (default `o:12`,
+    \\  vertical center line); `o:Ht` rotates text tangent to the contour and
+    \\  `o:Ho` orthogonal to it. With `txt:none`, levels use the grid shade
+    \\  formula and `legend:[...]` shows one box per level with its exact value.
+    \\
     \\Example:
     \\  printf '2 3 $ 0 1 2 3 4 5\n' | zsat draw -s 'e0:{m2d}' -p 'p0:{size: 600x600}'
     \\
