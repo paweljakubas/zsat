@@ -2804,11 +2804,12 @@ test "zsat draw m2d contour level labels" {
     try testing.expect(!try pngRegionHasDarkInk(nolbl_png.raw, 305, 20, 580, 580));
     try testing.expect(!try pngRegionHasDarkInk(none_png.raw, 305, 20, 580, 580));
 
-    // Three levels, each labeled beside its longest segment:
-    // 0.5 -> (248, 300), 1 -> (318, 230), 1.5 -> (388, 300).
-    try testing.expect(try pngRegionHasDarkInk(multi_png.raw, 236, 292, 260, 308));
+    // With the default o:12 (vertical center clock line), only the level
+    // whose contour lies on that line gets a label; the parallel contours
+    // at x = 0.75 and x = 1.25 have no crossing and stay unlabeled.
     try testing.expect(try pngRegionHasDarkInk(multi_png.raw, 306, 222, 332, 238));
-    try testing.expect(try pngRegionHasDarkInk(multi_png.raw, 376, 292, 402, 308));
+    try testing.expect(!try pngRegionHasDarkInk(multi_png.raw, 236, 292, 260, 308));
+    try testing.expect(!try pngRegionHasDarkInk(multi_png.raw, 376, 292, 402, 308));
 
     // Label color attributes are honored (blue text, no dark ink there).
     try testing.expect(try pngRegionHasBlueInk(blue_png.raw, 306, 222, 332, 238));
@@ -2874,6 +2875,60 @@ test "zsat draw m2d contour shades and level legend" {
         var x: u32 = 20;
         while (x < 580) : (x += 5) {
             try testing.expectEqual(a_png.at(x, y), c_png.at(x, y));
+        }
+    }
+}
+
+test "zsat draw m2d contour clock labels" {
+    const cases = [_]struct {
+        file: []const u8,
+        stdin: []const u8,
+        style: []const u8,
+        dark: []const [4]u32,
+    }{
+        .{
+            .file = "m2d_clock_o3.png",
+            .stdin = "2 2 $ 0 2 0 2",
+            .style = "e0:{m2d mode:contour, lines:[n:3, c:red, w:2, txt:[c:black, s:16, o:3]]}",
+            .dark = &[_][4]u32{ .{ 218, 274, 242, 290 }, .{ 288, 274, 312, 290 }, .{ 358, 274, 382, 290 } },
+        },
+        .{
+            .file = "m2d_clock_o6.png",
+            .stdin = "2 2 $ 0 1 0 1",
+            .style = "e0:{m2d mode:contour, lines:[n:1, c:red, w:2, txt:[c:black, s:16, o:6]]}",
+            .dark = &[_][4]u32{.{ 306, 222, 332, 238 }},
+        },
+        .{
+            .file = "m2d_clock_o12.png",
+            .stdin = "2 2 $ 0 1 0 1",
+            .style = "e0:{m2d mode:contour, lines:[n:1, c:red, w:2, txt:[c:black, s:16, o:12]]}",
+            .dark = &[_][4]u32{.{ 306, 222, 332, 238 }},
+        },
+        .{
+            .file = "m2d_clock_o9.png",
+            .stdin = "2 2 $ 0 2 0 2",
+            .style = "e0:{m2d mode:contour, lines:[n:3, c:red, w:2, txt:[c:black, s:16, o:9]]}",
+            .dark = &[_][4]u32{ .{ 218, 274, 242, 290 }, .{ 288, 274, 312, 290 }, .{ 358, 274, 382, 290 } },
+        },
+        .{
+            .file = "m2d_clock_o2.png",
+            .stdin = "2 2 $ 0 1 0 1",
+            .style = "e0:{m2d mode:contour, lines:[n:1, c:red, w:2, txt:[c:black, s:16, o:2]]}",
+            .dark = &[_][4]u32{.{ 276, 274, 306, 296 }},
+        },
+    };
+    for (cases) |c| {
+        defer std.Io.Dir.cwd().deleteFile(std.testing.io, c.file) catch {};
+        var result = try cmdtest.run(std.testing.io, .{
+            .argv = &[_][]const u8{ zsat_path, "draw", "--out", c.file, "-s", c.style },
+            .stdin = c.stdin,
+        });
+        defer result.deinit();
+        try testing.expectEqual(@as(u8, 0), result.code);
+        var png = try loadPngFile(c.file);
+        defer png.deinit();
+        for (c.dark) |r| {
+            try testing.expect(try pngRegionHasDarkInk(png.raw, r[0], r[1], r[2], r[3]));
         }
     }
 }

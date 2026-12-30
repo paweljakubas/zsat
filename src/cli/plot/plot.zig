@@ -780,53 +780,25 @@ fn drawMatrix2dContour(context: *z2d.Context, io: std.Io, metrics: *text_metrics
             try context.stroke();
         }
         if (show_labels and segments.len > 0) {
-            const text = try formatLegendValue(std.heap.page_allocator, level);
-            defer std.heap.page_allocator.free(text);
-            const ink = metrics.get(io, active_font, label_size, text, .{
-                .x0 = 0,
-                .x1 = label_size * 0.6 * @as(f64, @floatFromInt(text.len)),
-                .y0 = 0,
-                .y1 = label_size * 0.4,
-            });
-            // The label goes beside the midpoint of the level's longest
-            // segment (measured in device pixels), offset perpendicular to
-            // it, preferring the upper side, then the right side.
-            var best_len: f64 = 0;
-            var ax: f64 = 0;
-            var ay: f64 = 0;
-            var bx: f64 = 0;
-            var by: f64 = 0;
-            for (segments) |s| {
-                const sax = origin_x + s.a.x * x_scale;
-                const say = origin_y - s.a.y * y_scale;
-                const sbx = origin_x + s.b.x * x_scale;
-                const sby = origin_y - s.b.y * y_scale;
-                const dx = sbx - sax;
-                const dy = sby - say;
-                const len = @sqrt(dx * dx + dy * dy);
-                if (len > best_len) {
-                    best_len = len;
-                    ax = sax;
-                    ay = say;
-                    bx = sbx;
-                    by = sby;
-                }
-            }
-            if (best_len > 0) {
-                const dx = bx - ax;
-                const dy = by - ay;
-                var nx = -dy / best_len;
-                var ny = dx / best_len;
-                // Near-axis segments can have a tiny nonzero normal
-                // component from the on-level epsilon, so treat |ny| below
-                // 1e-6 as zero instead of letting it pick a random side.
-                if (ny > 1e-6 or (@abs(ny) <= 1e-6 and nx < 0)) {
-                    nx = -nx;
-                    ny = -ny;
-                }
-                const offset = label_size + 2.0 * pixel_scale;
-                const cx = (ax + bx) * 0.5 + nx * offset;
-                const cy = (ay + by) * 0.5 + ny * offset;
+            // Labels sit where the virtual clock line through the plot
+            // center crosses this level (default o:12, the vertical center
+            // line). The label is offset perpendicular to the clock line,
+            // preferring the upper side, then the right side.
+            const clock = txt.?.clock orelse 12;
+            const angle = @as(f64, @floatFromInt(clock)) * std.math.pi / 6.0;
+            const dir = contour.Point{ .x = @sin(angle), .y = @cos(angle) };
+            const center = contour.Point{ .x = @as(f64, @floatFromInt(m.dim_col)) * 0.5, .y = @as(f64, @floatFromInt(m.dim_row)) * 0.5 };
+            const crossings = try contour.clockCrossings(std.heap.page_allocator, segments, center, dir);
+            defer std.heap.page_allocator.free(crossings);
+            if (crossings.len > 0) {
+                const text = try formatLegendValue(std.heap.page_allocator, level);
+                defer std.heap.page_allocator.free(text);
+                const ink = metrics.get(io, active_font, label_size, text, .{
+                    .x0 = 0,
+                    .x1 = label_size * 0.6 * @as(f64, @floatFromInt(text.len)),
+                    .y0 = 0,
+                    .y1 = label_size * 0.4,
+                });
                 const alpha: u16 = @intCast(@as(u16, label_opacity) * 255 / 100);
                 context.setSourceToPixel(.{ .rgba = .{
                     .r = @intCast(@as(u16, label_rgb.r) * alpha / 255),
@@ -835,7 +807,21 @@ fn drawMatrix2dContour(context: *z2d.Context, io: std.Io, metrics: *text_metrics
                     .a = @intCast(alpha),
                 } });
                 context.setFontSize(label_size);
-                context.showText(text, cx - ink.midX(), cy - ink.midY()) catch {};
+                const nd_len = @sqrt(dir.x * dir.x * x_scale * x_scale + dir.y * dir.y * y_scale * y_scale);
+                const ndx = dir.x * x_scale / nd_len;
+                const ndy = -dir.y * y_scale / nd_len;
+                var nx = -ndy;
+                var ny = ndx;
+                if (ny > 1e-6 or (@abs(ny) <= 1e-6 and nx < 0)) {
+                    nx = -nx;
+                    ny = -ny;
+                }
+                const offset = label_size + 2.0 * pixel_scale;
+                for (crossings) |p| {
+                    const cx = origin_x + p.x * x_scale + nx * offset;
+                    const cy = origin_y - p.y * y_scale + ny * offset;
+                    context.showText(text, cx - ink.midX(), cy - ink.midY()) catch {};
+                }
             }
         }
     }
