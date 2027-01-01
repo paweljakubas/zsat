@@ -739,23 +739,67 @@ fn drawMatrix2d(context: *z2d.Context, io: std.Io, metrics: *text_metrics.Cache,
     }
 }
 
+const ContourMode = enum {
+    labels,
+    gradient,
+    bands,
+};
+
+fn contourModeOf(attrs: anytype) ?ContourMode {
+    if ((attrs.mode orelse .grid) != .contour) return null;
+    if (attrs.lines) |l| {
+        if (l.txt) |t| if (t.enabled != false) return .labels;
+        if ((l.fill orelse .none) == .on) return .bands;
+    }
+    return .gradient;
+}
+
 /// Draws the m2d matrix as contour lines (mode:contour) instead of shaded
 /// cells. `lines` selects the level count, color, and pixel width; levels
 /// and segments come from the contour module in matrix data coordinates,
 /// which share the grid's data-to-device transform.
 fn drawMatrix2dContour(context: *z2d.Context, io: std.Io, metrics: *text_metrics.Cache, attrs: anytype, m: anytype, range: anytype, origin_x: f64, origin_y: f64, x_scale: f64, y_scale: f64, pixel_scale: f64, active_font: []const u8) !void {
+    const mode = contourModeOf(attrs) orelse return;
     const lines = attrs.lines;
     const n: usize = if (lines) |l| l.n orelse contour.default_level_count else contour.default_level_count;
-    const rgb = if (lines) |l| colorNameToRGB(l.color orelse .black) else colors.Rgb{ .r = 0, .g = 0, .b = 0 };
+    const line_rgb = if (lines) |l| colorNameToRGB(l.color orelse .black) else colors.Rgb{ .r = 0, .g = 0, .b = 0 };
     const width = @as(f64, @floatFromInt(if (lines) |l| l.width orelse 1 else 1)) * pixel_scale;
     const txt = if (lines) |l| l.txt else null;
-    const show_labels = txt != null and txt.?.enabled != false;
     const label_size = @as(f64, @floatFromInt(if (txt) |t| t.size orelse 16 else 16)) * pixel_scale;
     const label_rgb = if (txt) |t| colorNameToRGB(t.color orelse .black) else colors.Rgb{ .r = 0, .g = 0, .b = 0 };
     const label_opacity: u8 = if (txt) |t| t.opacity orelse 100 else 100;
     const levels = try contour.levels(std.heap.page_allocator, range.min, range.max, n);
     defer std.heap.page_allocator.free(levels);
     if (levels.len == 0) return;
+
+    if (mode == .bands) {
+        const fill_rgb = if (attrs.fillColor) |fc| colorNameToRGB(fc.value) else colors.Rgb{ .r = 0, .g = 0, .b = 0 };
+        const row_count: f64 = @floatFromInt(m.dim_row);
+        for (0..m.dim_row) |r| {
+            const py0 = @round(origin_y - (row_count - @as(f64, @floatFromInt(r))) * y_scale);
+            const py1 = @round(origin_y - (row_count - @as(f64, @floatFromInt(r)) - 1) * y_scale);
+            for (0..m.dim_col) |c| {
+                const v: f64 = m.values[r * @as(usize, m.dim_col) + c];
+                var band: usize = 0;
+                for (levels) |lv| {
+                    if (v >= lv) band += 1 else break;
+                }
+                const opacity: u8 = @intCast(@as(u16, @intCast(band)) * 100 / @as(u16, @intCast(levels.len)));
+                if (opacity == 0) continue;
+                const px0 = @round(origin_x + @as(f64, @floatFromInt(c)) * x_scale);
+                const px1 = @round(origin_x + (@as(f64, @floatFromInt(c)) + 1) * x_scale);
+                const rgba = try colors.premultiplyOpacity(fill_rgb, opacity);
+                context.setSourceToPixel(.{ .rgba = .{ .r = rgba[0], .g = rgba[1], .b = rgba[2], .a = rgba[3] } });
+                context.resetPath();
+                try context.moveTo(px0, py0);
+                try context.lineTo(px1, py0);
+                try context.lineTo(px1, py1);
+                try context.lineTo(px0, py1);
+                try context.closePath();
+                try context.fill();
+            }
+        }
+    }
 
     context.setLineCapMode(.butt);
     context.setLineJoinMode(.miter);
@@ -764,12 +808,12 @@ fn drawMatrix2dContour(context: *z2d.Context, io: std.Io, metrics: *text_metrics
     for (levels, 0..) |level, level_idx| {
         const segments = try contour.segmentsForLevel(std.heap.page_allocator, m.values, @as(usize, m.dim_row), @as(usize, m.dim_col), level);
         defer std.heap.page_allocator.free(segments);
-        // With on-line labels every line is opaque lines.c; with txt:none
-        // the levels use the exact grid shade formula so their shades match
-        // the legend boxes (lowest level transparent, highest full color).
-        const opacity: u8 = if (show_labels or levels.len == 1) 100 else @intCast(@as(u16, @intCast(level_idx)) * 100 / (levels.len - 1));
+        const opacity: u8 = switch (mode) {
+            .labels, .bands => 100,
+            .gradient => if (levels.len == 1) 100 else @intCast(@as(u16, @intCast(level_idx)) * 100 / (levels.len - 1)),
+        };
         if (opacity > 0 and segments.len > 0) {
-            const rgba = try colors.premultiplyOpacity(rgb, opacity);
+            const rgba = try colors.premultiplyOpacity(line_rgb, opacity);
             context.setSourceToPixel(.{ .rgba = .{ .r = rgba[0], .g = rgba[1], .b = rgba[2], .a = rgba[3] } });
             context.setLineWidth(width);
             context.resetPath();
@@ -779,11 +823,7 @@ fn drawMatrix2dContour(context: *z2d.Context, io: std.Io, metrics: *text_metrics
             }
             try context.stroke();
         }
-        if (show_labels and segments.len > 0) {
-            // Labels sit where the virtual clock line through the plot
-            // center crosses this level (default o:12, the vertical center
-            // line). The label is offset perpendicular to the clock line,
-            // preferring the upper side, then the right side.
+        if (mode == .labels and segments.len > 0) {
             const clock = txt.?.clock orelse 12;
             const angle = @as(f64, @floatFromInt(clock)) * std.math.pi / 6.0;
             const dir = contour.Point{ .x = @sin(angle), .y = @cos(angle) };
@@ -791,6 +831,16 @@ fn drawMatrix2dContour(context: *z2d.Context, io: std.Io, metrics: *text_metrics
             const crossings = try contour.clockCrossings(std.heap.page_allocator, segments, center, dir);
             defer std.heap.page_allocator.free(crossings);
             if (crossings.len > 0) {
+                var chosen = crossings[0];
+                var best_proj = (chosen.p.x - center.x) * dir.x + (chosen.p.y - center.y) * dir.y;
+                for (crossings[1..]) |c| {
+                    const proj = (c.p.x - center.x) * dir.x + (c.p.y - center.y) * dir.y;
+                    const better = if (txt.?.side == .up) proj > best_proj else proj < best_proj;
+                    if (better) {
+                        chosen = c;
+                        best_proj = proj;
+                    }
+                }
                 const text = try formatLegendValue(std.heap.page_allocator, level);
                 defer std.heap.page_allocator.free(text);
                 const ink = metrics.get(io, active_font, label_size, text, .{
@@ -817,23 +867,9 @@ fn drawMatrix2dContour(context: *z2d.Context, io: std.Io, metrics: *text_metrics
                     ny = -ny;
                 }
                 const offset = label_size + 2.0 * pixel_scale;
-                for (crossings) |c| {
-                    const cx = origin_x + c.p.x * x_scale + nx * offset;
-                    const cy = origin_y - c.p.y * y_scale + ny * offset;
-                    switch (txt.?.tilt) {
-                        .normal => context.showText(text, cx - ink.midX(), cy - ink.midY()) catch {},
-                        .tangent, .orthogonal => {
-                            // Rotate around the label center, then undo the
-                            // transform (z2d has no save/restore).
-                            const tilt_angle = std.math.atan2(-c.dir.y * y_scale, c.dir.x * x_scale) + @as(f64, if (txt.?.tilt == .orthogonal) std.math.pi / 2.0 else 0.0);
-                            context.translate(cx, cy);
-                            context.rotate(tilt_angle);
-                            context.showText(text, -ink.midX(), -ink.midY()) catch {};
-                            context.rotate(-tilt_angle);
-                            context.translate(-cx, -cy);
-                        },
-                    }
-                }
+                const cx = origin_x + chosen.p.x * x_scale + nx * offset;
+                const cy = origin_y - chosen.p.y * y_scale + ny * offset;
+                context.showText(text, cx - ink.midX(), cy - ink.midY()) catch {};
             }
         }
     }
@@ -870,19 +906,31 @@ const LegendPlan = struct {
     range_min: f32,
     range_max: f32,
     // Non-empty in contour mode with on-line labels off: one legend box per
-    // contour level, labeled with the exact level values.
+    // contour level, or one per band between levels when `contour_bands`.
     contour_levels: []const f64,
+    contour_bands: bool,
     stroke: LineStyle,
     border: LineStyle,
 };
+
+fn defaultContourLegend(styles: anytype) @TypeOf(styles[0].styleValue.attributes.?.legend.?) {
+    var legend: @TypeOf(styles[0].styleValue.attributes.?.legend.?) = .{ .enabled = true };
+    legend.txt = .{ .enabled = true };
+    return legend;
+}
 
 fn m2dLegendOfRow(styles: anytype, mappings: anytype, row_idx: usize) ?@TypeOf(styles[0].styleValue.attributes.?.legend.?) {
     const idx = styleIndexForRow(mappings, row_idx);
     if (idx >= styles.len) return null;
     const attrs = styles[idx].styleValue.attributes orelse return null;
-    const legend = attrs.legend orelse return null;
-    if (!legend.enabled) return null;
-    return legend;
+    if (attrs.legend) |l| {
+        if (l.enabled) return l;
+        if (!l.defaulted) return null;
+    }
+    switch (contourModeOf(attrs) orelse return null) {
+        .labels => return null,
+        .gradient, .bands => return defaultContourLegend(styles),
+    }
 }
 
 fn matrix2dOfRow(input_data: anytype, row_idx: usize) ?@TypeOf(input_data.input[0].row[0].matrix2d) {
@@ -1047,23 +1095,30 @@ fn buildLegendPlan(context: *z2d.Context, io: std.Io, metrics: *text_metrics.Cac
 
         const style_idx = styleIndexForRow(parsed_data.datum.mappings, row_idx);
         const attrs = if (style_idx < parsed_data.styles.len) parsed_data.styles[style_idx].styleValue.attributes else null;
-        // In contour mode with on-line labels the legend is suppressed;
-        // with txt:none the legend shows one shade box per contour level.
+        // On-line labels suppress the legend; gradient lines use one shade box
+        // per level, and filled bands use one box per band between levels.
         var contour_levels: []const f64 = &.{};
+        var contour_bands = false;
         if (attrs) |a| {
-            if ((a.mode orelse .grid) == .contour) {
-                const lines = a.lines;
-                const show_labels = lines != null and lines.?.txt != null and lines.?.txt.?.enabled != false;
-                if (show_labels) continue;
-                const level_count: usize = if (lines) |l| l.n orelse contour.default_level_count else contour.default_level_count;
-                contour_levels = try contour.levels(alloc, range.min, range.max, level_count);
-                if (contour_levels.len == 0) continue;
+            if (contourModeOf(a)) |mode| {
+                switch (mode) {
+                    .labels => continue,
+                    .gradient, .bands => {
+                        contour_bands = mode == .bands;
+                        const lines = a.lines;
+                        const level_count: usize = if (lines) |l| l.n orelse contour.default_level_count else contour.default_level_count;
+                        contour_levels = try contour.levels(alloc, range.min, range.max, level_count);
+                        if (contour_levels.len == 0) continue;
+                    },
+                }
             }
         }
         var rgb: colors.Rgb = .{ .r = 0, .g = 0, .b = 0 };
         var fill_num: u8 = 2;
         if (contour_levels.len > 0) {
-            if (attrs.?.lines) |lines| {
+            if (contour_bands) {
+                if (attrs.?.fillColor) |fc| rgb = colorNameToRGB(fc.value);
+            } else if (attrs.?.lines) |lines| {
                 if (lines.color) |c| rgb = colorNameToRGB(c);
             }
         } else if (attrs) |a| {
@@ -1071,7 +1126,10 @@ fn buildLegendPlan(context: *z2d.Context, io: std.Io, metrics: *text_metrics.Cac
             if (a.fillNum) |fn_| fill_num = fn_.value;
         }
 
-        const n: usize = if (contour_levels.len > 0) contour_levels.len else @max(@as(usize, 2), @as(usize, fill_num));
+        const n: usize = if (contour_levels.len > 0)
+            (if (contour_bands) contour_levels.len + 1 else contour_levels.len)
+        else
+            @max(@as(usize, 2), @as(usize, fill_num));
         const dx = @as(f64, @floatFromInt(legend.dx orelse 20)) * pixel_scale;
         const dy = @as(f64, @floatFromInt(legend.dy orelse 16)) * pixel_scale;
         const orientation: LegendOrientation = switch (legend.orientation orelse .right) {
@@ -1121,11 +1179,14 @@ fn buildLegendPlan(context: *z2d.Context, io: std.Io, metrics: *text_metrics.Cac
         var labels: []const LegendLabel = &.{};
         if (show_labels) {
             if (contour_levels.len > 0) {
-                // One label per contour level, at its box's middle, with the
-                // exact level value (min at bottom/left, max at top/right).
-                var out = try alloc.alloc(LegendLabel, contour_levels.len);
-                for (contour_levels, 0..) |level, k| {
-                    const text = try formatLegendValue(alloc, level);
+                // One label per box at its middle: exact level values for
+                // gradient lines, or the range minimum followed by the level
+                // values for the bands between them.
+                const count = if (contour_bands) contour_levels.len + 1 else contour_levels.len;
+                var out = try alloc.alloc(LegendLabel, count);
+                for (0..count) |k| {
+                    const value: f64 = if (contour_bands and k == 0) min_val else contour_levels[if (contour_bands) k - 1 else k];
+                    const text = try formatLegendValue(alloc, value);
                     const ink = metrics.get(io, active_font, label_size, text, .{
                         .x0 = 0,
                         .x1 = label_size * 0.6 * @as(f64, @floatFromInt(text.len)),
@@ -1180,6 +1241,7 @@ fn buildLegendPlan(context: *z2d.Context, io: std.Io, metrics: *text_metrics.Cac
             .range_min = range.min,
             .range_max = range.max,
             .contour_levels = contour_levels,
+            .contour_bands = contour_bands,
             .stroke = stroke,
             .border = border,
         };
@@ -1263,7 +1325,10 @@ fn drawLegend(context: *z2d.Context, parsed_data: anytype, plan: LegendPlan, bou
     const legend = m2dLegendOfRow(parsed_data.styles, parsed_data.datum.mappings, row_idx) orelse return;
     const style_idx = styleIndexForRow(parsed_data.datum.mappings, row_idx);
     const attrs = if (style_idx < parsed_data.styles.len) parsed_data.styles[style_idx].styleValue.attributes else null;
-    const n: usize = if (plan.contour_levels.len > 0) plan.contour_levels.len else @max(@as(usize, 2), @as(usize, plan.fill_num));
+    const n: usize = if (plan.contour_levels.len > 0)
+        (if (plan.contour_bands) plan.contour_levels.len + 1 else plan.contour_levels.len)
+    else
+        @max(@as(usize, 2), @as(usize, plan.fill_num));
 
     const cb = legendContentBounds(plan);
     const frame_w = (cb.x1 - cb.x0) + 2.0 * plan.pad;

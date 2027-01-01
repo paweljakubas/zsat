@@ -207,20 +207,18 @@ pub const M2dMode = enum {
     contour,
 };
 
-/// Text rotation for a contour level label at a clock-line crossing:
-/// `normal` is horizontal (not tilted), `tangent` follows the contour
-/// direction at the crossing, `orthogonal` is rotated 90 degrees to it.
-pub const ContourTilt = enum {
-    normal,
-    tangent,
-    orthogonal,
+/// Which end of the clock line a contour label is picked at: `up` is toward
+/// the clock hour (near clock number), `down` is toward the opposite end.
+pub const ContourLabelSide = enum {
+    up,
+    down,
 };
 
 /// Level-value labels for `lines` in m2d contour mode. Off by default; a
 /// `txt:[...]` block turns them on, with the same attributes as cell `txt`.
 /// `o` picks the clock hour of the virtual line through the plot center
-/// (1-12, default 12); an optional `t`/`o` suffix selects tangent or
-/// orthogonal text rotation at the crossing.
+/// (1-12, default 12); an optional `u`/`d` suffix selects the crossing near
+/// the clock number (`u`, default) or away from it (`d`).
 pub const ContourTxt = struct {
     enabled: ?bool = null,
     color: ?common.ColorName = null,
@@ -228,7 +226,15 @@ pub const ContourTxt = struct {
     opacity: ?u8 = null,
     font: ?[]const u8 = null,
     clock: ?u8 = null,
-    tilt: ContourTilt = .normal,
+    side: ContourLabelSide = .up,
+};
+
+/// Whether areas between contour lines are filled: `none` (default) draws
+/// only the lines, `on` fills each band between levels with the band's
+/// shade of `lines.c`.
+pub const ContourFill = enum {
+    none,
+    on,
 };
 
 /// `lines` block for m2d `mode:contour`: `n` levels drawn with color `c` and
@@ -238,6 +244,7 @@ pub const ContourLines = struct {
     color: ?common.ColorName = null,
     width: ?u16 = null,
     txt: ?ContourTxt = null,
+    fill: ?ContourFill = null,
 };
 
 pub const LegendLine = struct {
@@ -262,6 +269,9 @@ pub const LegendTxt = struct {
 
 pub const LegendStyle = struct {
     enabled: bool = false,
+    /// Set on the built-in m2d default so contour modes can tell an omitted
+    /// legend from an explicit `legend:none`.
+    defaulted: bool = false,
     dx: ?u16 = null,
     dy: ?u16 = null,
     orientation: ?LegendOrientation = null,
@@ -1961,7 +1971,7 @@ const ContourTxtAttrUnion = union(enum) {
     size: u16,
     opacity: u8,
     font: []const u8,
-    clock: struct { hour: u8, tilt: ContourTilt },
+    clock: struct { hour: u8, side: ContourLabelSide },
 };
 
 const contourClockParserRaw = mecha.combine(.{
@@ -1970,7 +1980,7 @@ const contourClockParserRaw = mecha.combine(.{
     mecha.ascii.char(':').discard(),
     common.skipWhitespace,
     mecha.int(u8, .{}),
-    mecha.opt(mecha.oneOf(.{ mecha.ascii.char('t'), mecha.ascii.char('o') })),
+    mecha.opt(mecha.oneOf(.{ mecha.ascii.char('u'), mecha.ascii.char('d') })),
 });
 
 const contourTxtAttrUnionParser = mecha.oneOf(.{
@@ -1978,12 +1988,12 @@ const contourTxtAttrUnionParser = mecha.oneOf(.{
         fn conv(_: std.mem.Allocator, res: @TypeOf(contourClockParserRaw).T) mecha.ConvertError!ContourTxtAttrUnion {
             const hour = res[0];
             if (hour < 1 or hour > 12) return error.ConversionFailed;
-            const tilt: ContourTilt = if (res[1]) |suffix| switch (suffix) {
-                't' => .tangent,
-                'o' => .orthogonal,
+            const side: ContourLabelSide = if (res[1]) |suffix| switch (suffix) {
+                'u' => .up,
+                'd' => .down,
                 else => return error.ConversionFailed,
-            } else .normal;
-            return ContourTxtAttrUnion{ .clock = .{ .hour = hour, .tilt = tilt } };
+            } else .up;
+            return ContourTxtAttrUnion{ .clock = .{ .hour = hour, .side = side } };
         }
     }.conv),
     txtColorParserRaw.convert(struct {
@@ -2017,7 +2027,7 @@ fn manyToContourTxt(arena: std.mem.Allocator, fields: []ContourTxtAttrUnion) mec
         .font => |v| res.font = v,
         .clock => |v| {
             res.clock = v.hour;
-            res.tilt = v.tilt;
+            res.side = v.side;
         },
     };
     arena.free(fields);
@@ -2048,6 +2058,7 @@ const ContourAttrUnion = union(enum) {
     color: common.ColorName,
     width: u16,
     txt: ContourTxt,
+    fill: ContourFill,
 };
 
 const contourNParserRaw = mecha.combine(.{
@@ -2056,6 +2067,26 @@ const contourNParserRaw = mecha.combine(.{
     mecha.ascii.char(':').discard(),
     common.skipWhitespace,
     mecha.int(u8, .{}),
+});
+
+const contourFillValueParser = mecha.oneOf(.{
+    mecha.string("none").convert(struct {
+        fn conv(_: std.mem.Allocator, _: []const u8) mecha.ConvertError!ContourFill {
+            return .none;
+        }
+    }.conv),
+    mecha.string("on").convert(struct {
+        fn conv(_: std.mem.Allocator, _: []const u8) mecha.ConvertError!ContourFill {
+            return .on;
+        }
+    }.conv),
+});
+const contourFillParserRaw = mecha.combine(.{
+    mecha.string("fill").discard(),
+    common.skipWhitespace,
+    mecha.ascii.char(':').discard(),
+    common.skipWhitespace,
+    contourFillValueParser,
 });
 
 const contourAttrUnionParser = mecha.oneOf(.{
@@ -2080,6 +2111,11 @@ const contourAttrUnionParser = mecha.oneOf(.{
             return ContourAttrUnion{ .txt = res };
         }
     }.conv),
+    contourFillParserRaw.convert(struct {
+        fn conv(_: std.mem.Allocator, res: ContourFill) mecha.ConvertError!ContourAttrUnion {
+            return ContourAttrUnion{ .fill = res };
+        }
+    }.conv),
 });
 
 fn manyToContourLines(arena: std.mem.Allocator, fields: []ContourAttrUnion) mecha.ConvertError!ContourLines {
@@ -2089,6 +2125,7 @@ fn manyToContourLines(arena: std.mem.Allocator, fields: []ContourAttrUnion) mech
         .color => |v| res.color = v,
         .width => |v| res.width = v,
         .txt => |v| res.txt = v,
+        .fill => |v| res.fill = v,
     };
     arena.free(fields);
     return res;
@@ -2174,7 +2211,7 @@ fn mergeContourTxt(dst: *?ContourTxt, src: ?ContourTxt) void {
             if (s.opacity) |v| d.opacity = v;
             if (s.font) |v| d.font = v;
             if (s.clock) |v| d.clock = v;
-            if (s.tilt != .normal) d.tilt = s.tilt;
+            if (s.side != .up) d.side = s.side;
         } else {
             dst.* = s;
         }
@@ -2187,6 +2224,7 @@ fn mergeContourLines(dst: *?ContourLines, src: ?ContourLines) void {
             if (s.n) |v| d.n = v;
             if (s.color) |v| d.color = v;
             if (s.width) |v| d.width = v;
+            if (s.fill) |v| d.fill = v;
             mergeContourTxt(&d.txt, s.txt);
         } else {
             dst.* = s;
@@ -2219,7 +2257,7 @@ fn mergeAttributes(dst: *Attributes, src: Attributes) void {
     if (src.txtFont) |v| dst.txtFont = v;
     if (src.legend) |sl| {
         if (!sl.enabled) {
-            dst.legend = LegendStyle{ .enabled = false };
+            dst.legend = LegendStyle{ .enabled = false, .defaulted = false };
         } else if (dst.legend) |*dl| {
             if (dl.enabled) {
                 if (sl.dx) |v| dl.dx = v;
@@ -2692,7 +2730,7 @@ pub const m2dDefaultStyleValue = blk: {
     sv.attributes.?.txtSize = 16;
     sv.attributes.?.txtOpacity = 100;
     sv.attributes.?.txtFont = null;
-    sv.attributes.?.legend = LegendStyle{ .enabled = false };
+    sv.attributes.?.legend = LegendStyle{ .enabled = false, .defaulted = true };
     sv.attributes.?.mode = .grid;
     break :blk sv;
 };
@@ -3073,11 +3111,10 @@ fn serializeContourTxt(allocator: std.mem.Allocator, txt: ?ContourTxt, full: boo
     if (full or t.size != null) try fields.append(allocator, try std.fmt.allocPrint(allocator, "s:{}", .{size}));
     if (full or t.opacity != null) try fields.append(allocator, try std.fmt.allocPrint(allocator, "opacity:{}", .{opacity}));
     if (full or t.font != null) try fields.append(allocator, try std.fmt.allocPrint(allocator, "f:{s}", .{font}));
-    if (full or t.clock != null or t.tilt != .normal) {
-        const suffix: []const u8 = switch (t.tilt) {
-            .normal => "",
-            .tangent => "t",
-            .orthogonal => "o",
+    if (full or t.clock != null or t.side != .up) {
+        const suffix: []const u8 = switch (t.side) {
+            .up => "u",
+            .down => "d",
         };
         try fields.append(allocator, try std.fmt.allocPrint(allocator, "o:{}{s}", .{ t.clock orelse 12, suffix }));
     }
@@ -3104,6 +3141,9 @@ fn serializeContourLines(allocator: std.mem.Allocator, lines: ?ContourLines, ful
     const txt_part = try serializeContourTxt(allocator, l.txt, full);
     defer allocator.free(txt_part);
     if (full or l.txt != null) try fields.append(allocator, try allocator.dupe(u8, txt_part));
+    if (l.fill) |f| {
+        if (full or f != .none) try fields.append(allocator, try std.fmt.allocPrint(allocator, "fill:{s}", .{@tagName(f)}));
+    }
     if (fields.items.len == 0) try fields.append(allocator, try allocator.dupe(u8, "n:5"));
     const inner = try std.mem.join(allocator, ", ", fields.items);
     defer allocator.free(inner);
@@ -3445,9 +3485,15 @@ pub fn serializeStyleMinimal(allocator: std.mem.Allocator, name: []const u8, sty
         const lines_part = try serializeContourLines(allocator, attrs.lines, false, false);
         defer allocator.free(lines_part);
         if (lines_part.len > 0) try body.append(allocator, try std.fmt.allocPrint(allocator, "lines:[{s}]", .{lines_part[9 .. lines_part.len - 1]}));
-        const legend_part = try serializeLegend(allocator, attrs.legend, false);
-        defer allocator.free(legend_part);
-        if (legend_part.len > 0) try body.append(allocator, try std.fmt.allocPrint(allocator, "legend:[{s}]", .{legend_part[10 .. legend_part.len - 1]}));
+        if (attrs.legend) |l| {
+            if (!l.enabled) {
+                if (!l.defaulted) try body.append(allocator, try allocator.dupe(u8, "legend:none"));
+            } else {
+                const legend_part = try serializeLegend(allocator, l, false);
+                defer allocator.free(legend_part);
+                if (legend_part.len > 0) try body.append(allocator, try std.fmt.allocPrint(allocator, "legend:[{s}]", .{legend_part[10 .. legend_part.len - 1]}));
+            }
+        }
     } else if (style_type == .poly2d) {
         // Each aspect gets its own sub-block, and only the parts that differ
         // from the defaults go in: an aspect left alone writes no block at all.
@@ -3684,8 +3730,9 @@ test "serializeStyleMinimal saves a style that reads back the same" {
         "e0:{m2d mode:contour, lines:[n:3, txt:none]}",
         "e0:{m2d lines:[n:4]}",
         "e0:{m2d mode:contour, lines:[n:3, txt:[o:6, c:black, s:12]]}",
-        "e0:{m2d mode:contour, lines:[txt:[o:6t]]}",
-        "e0:{m2d mode:contour, lines:[txt:[o:3o]]}",
+        "e0:{m2d mode:contour, lines:[txt:[o:6u]]}",
+        "e0:{m2d mode:contour, lines:[txt:[o:3d]]}",
+        "e0:{m2d mode:contour, lines:[n:3, c:red, w:2, fill:on]}",
     };
 
     for (cases) |case| {
@@ -3831,7 +3878,28 @@ test "m2d contour lines block" {
     try testing.expectEqual(@as(u16, 3), merged.width.?);
 }
 
-test "m2d contour txt clock and tilt" {
+test "m2d contour lines fill attribute" {
+    var arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+
+    const default_resolved = try resolveStyles(a, (try stylesParser.parse(a, "e0:{m2d mode:contour}")).value.ok);
+    try testing.expect(default_resolved[0].styleValue.attributes.?.lines == null);
+
+    const on = try resolveStyles(a, (try stylesParser.parse(a, "e0:{m2d mode:contour, lines:[n:3, c:red, w:2, fill:on]}")).value.ok);
+    const lines = on[0].styleValue.attributes.?.lines.?;
+    try testing.expectEqual(ContourFill.on, lines.fill.?);
+    const debug_text = try serializeStyle(a, on[0]);
+    try testing.expect(std.mem.indexOf(u8, debug_text, "fill:on") != null);
+    try testing.expectEqualStrings("e0:{m2d mode:contour, lines:[n:3, c:red, w:2, fill:on]}", try serializeStyleMinimal(a, "e0", on[0]));
+
+    const off = try resolveStyles(a, (try stylesParser.parse(a, "e0:{m2d mode:contour, lines:[fill:none]}")).value.ok);
+    try testing.expectEqual(ContourFill.none, off[0].styleValue.attributes.?.lines.?.fill.?);
+    const bad = try stylesParser.parse(a, "e0:{m2d mode:contour, lines:[fill:bogus]");
+    try testing.expect(bad.value == .err or bad.index != "e0:{m2d mode:contour, lines:[fill:bogus]".len);
+}
+
+test "m2d contour txt clock and label side" {
     var arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
     defer arena.deinit();
     const a = arena.allocator();
@@ -3839,28 +3907,31 @@ test "m2d contour txt clock and tilt" {
     const r1 = try resolveStyles(a, (try stylesParser.parse(a, "e0:{m2d mode:contour, lines:[n:3, txt:[o:6]]}")).value.ok);
     const t1 = r1[0].styleValue.attributes.?.lines.?.txt.?;
     try testing.expectEqual(@as(u8, 6), t1.clock.?);
-    try testing.expectEqual(ContourTilt.normal, t1.tilt);
+    try testing.expectEqual(ContourLabelSide.up, t1.side);
 
-    const r2 = try resolveStyles(a, (try stylesParser.parse(a, "e0:{m2d mode:contour, lines:[txt:[o:6t]]}")).value.ok);
-    try testing.expectEqual(ContourTilt.tangent, r2[0].styleValue.attributes.?.lines.?.txt.?.tilt);
+    const r2 = try resolveStyles(a, (try stylesParser.parse(a, "e0:{m2d mode:contour, lines:[txt:[o:6u]]}")).value.ok);
+    try testing.expectEqual(ContourLabelSide.up, r2[0].styleValue.attributes.?.lines.?.txt.?.side);
     const dbg2 = try serializeStyle(a, r2[0]);
-    try testing.expect(std.mem.indexOf(u8, dbg2, "o:6t") != null);
-    try testing.expectEqualStrings("e0:{m2d mode:contour, lines:[txt:[o:6t]]}", try serializeStyleMinimal(a, "e0", r2[0]));
+    try testing.expect(std.mem.indexOf(u8, dbg2, "o:6u") != null);
+    try testing.expectEqualStrings("e0:{m2d mode:contour, lines:[txt:[o:6u]]}", try serializeStyleMinimal(a, "e0", r2[0]));
 
-    const r3 = try resolveStyles(a, (try stylesParser.parse(a, "e0:{m2d mode:contour, lines:[txt:[o:3o]]}")).value.ok);
+    const r3 = try resolveStyles(a, (try stylesParser.parse(a, "e0:{m2d mode:contour, lines:[txt:[o:3d]]}")).value.ok);
     try testing.expectEqual(@as(u8, 3), r3[0].styleValue.attributes.?.lines.?.txt.?.clock.?);
-    try testing.expectEqual(ContourTilt.orthogonal, r3[0].styleValue.attributes.?.lines.?.txt.?.tilt);
+    try testing.expectEqual(ContourLabelSide.down, r3[0].styleValue.attributes.?.lines.?.txt.?.side);
+    try testing.expectEqualStrings("e0:{m2d mode:contour, lines:[txt:[o:3d]]}", try serializeStyleMinimal(a, "e0", r3[0]));
 
     const r4 = try resolveStyles(a, (try stylesParser.parse(a, "e0:{m2d mode:contour, lines:[txt:[c:black, s:12, opacity:80]]}")).value.ok);
     try testing.expectEqual(@as(u8, 80), r4[0].styleValue.attributes.?.lines.?.txt.?.opacity.?);
     try testing.expect(r4[0].styleValue.attributes.?.lines.?.txt.?.clock == null);
     const dbg4 = try serializeStyle(a, r4[0]);
-    try testing.expect(std.mem.indexOf(u8, dbg4, "o:12") != null);
+    try testing.expect(std.mem.indexOf(u8, dbg4, "o:12u") != null);
 
     const bad_cases = [_][]const u8{
         "e0:{m2d mode:contour, lines:[txt:[o:0]]}",
         "e0:{m2d mode:contour, lines:[txt:[o:13]]}",
         "e0:{m2d mode:contour, lines:[txt:[o:6x]]}",
+        "e0:{m2d mode:contour, lines:[txt:[o:6t]]}",
+        "e0:{m2d mode:contour, lines:[txt:[o:6o]]}",
     };
     for (bad_cases) |bad| {
         const p = try stylesParser.parse(a, bad);

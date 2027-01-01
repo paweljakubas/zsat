@@ -1090,14 +1090,16 @@ echo '10 15 $ 5 5 1 2 1 5 3 1 5 5 4 0 5 0 4 3 1 4 0 5 0 4 2 5 3 5 1 5 3 3 2 4 4 
 echo '4 4 $ 0 0 0 0 0 1 1 0 0 1 1 0 0 0 0 0' | zsat draw -s 'e0:{m2d mode:contour, lines:[n:3, c:red, w:2]}'
 ```
 
-With `txt:none` (the default), every level uses the exact grid shade formula (lowest level transparent, highest full color), and the `legend:[...]` block shows one shade box per level with its exact value (here `0.25`, `0.5`, `0.75`):
+The three contour modes are selected by the `lines` attributes: `txt:[...]` for labeled one-color lines (mode 1), `txt:none` with `fill:none` for gradient lines (mode 2, default), and `fill:on` for shaded areas between contour lines (mode 3).
+
+Mode 2 is the default: `txt:none` gives every level the exact grid shade formula (lowest level transparent, highest full color), plots no values, and puts a right legend next to the plot with one shade box per level and its exact value (here `0.25`, `0.5`, `0.75`). `legend:[...]` customizes it, and `legend:none` turns it off:
 
 ```bash
 echo '4 4 $ 0 0 0 0 0 1 1 0 0 1 1 0 0 0 0 0' | zsat draw -s 'e0:{m2d mode:contour, lines:[n:3, c:red, w:2], legend:[txt:[c:black, s:12], border:[w:1, c:grey]]}'
 ```
 <img src="fig80.png" width="332" style="border: 2px solid grey;">
 
-With `txt` present, each level value is printed where a virtual clock line through the plot center crosses its contour. The default is `o:12`, the vertical center line (all lines are then opaque `c`, and the legend is suppressed):
+Mode 1: with `txt` present, all lines are opaque `c`, the legend is suppressed, and one level value is printed per contour where a virtual clock line through the plot center crosses it. The default is `o:12u`, the vertical center line near 12 o'clock:
 
 ```bash
 echo '4 4 $ 0 0 0 0 0 1 1 0 0 1 1 0 0 0 0 0' | zsat draw -s 'e0:{m2d mode:contour, lines:[n:3, c:red, w:2, txt:[c:black, s:16]]}'
@@ -1111,12 +1113,84 @@ echo '4 4 $ 0 0 0 0 0 1 1 0 0 1 1 0 0 0 0 0' | zsat draw -s 'e0:{m2d mode:contou
 ```
 <img src="fig82.png" width="332" style="border: 2px solid grey;">
 
-A suffix rotates the text at the crossing: `t` makes it tangent to the contour direction, `o` makes it orthogonal. With no suffix the text is normal (not tilted). Opacity is set with `opacity:N` (the `o` attribute itself means the clock hour, not opacity):
+A suffix picks which of the clock line's crossings is labeled: `u` (default) picks the crossing near the clock number, `d` the one away from it. Opacity is set with `opacity:N` (the `o` attribute itself means the clock hour, not opacity):
 
 ```bash
-echo '4 4 $ 0 0 0 0 0 1 1 0 0 1 1 0 0 0 0 0' | zsat draw -s 'e0:{m2d mode:contour, lines:[n:3, c:red, w:2, txt:[c:black, s:16, o:12t]]}'
+echo '4 4 $ 0 0 0 0 0 1 1 0 0 1 1 0 0 0 0 0' | zsat draw -s 'e0:{m2d mode:contour, lines:[n:3, c:red, w:2, txt:[c:black, s:16, o:12d]]}'
 ```
 <img src="fig83.png" width="332" style="border: 2px solid grey;">
+
+Mode 3: `fill:on` shades the areas between contour levels with the `fill:[c:COLOR]` color (default black), using the same opacity ramp as the bands, while the contour lines use `lines.c` (default black). A right legend shows one box per band with the fill color; `legend:[...]` customizes it:
+
+```bash
+python3 -c "
+import math
+n=50
+vals=[]
+for i in range(n):
+    y=3-6*i/(n-1)
+    for j in range(n):
+        x=-3+6*j/(n-1)
+        g1=math.exp(-(x*x+y*y)/2)
+        g2=math.exp(-((x-1)**2+(y-1)**2)/2)
+        vals.append(g1+g2)
+print(f'{n} {n} $ '+' '.join(f'{v:.4g}' for v in vals))
+" | zsat draw -s 'e0:{m2d fill:[c:teal], mode:contour, lines:[n:8, w:1, fill:on]}' -p 'p0:{size: 600x600}'
+```
+<img src="fig84.png" width="332" style="border: 2px solid grey;">
+
+This plots a 50x50 grid sampled from two 2D Gaussians (sigma = 1): one peak at the center and another shifted by sigma in the `[1,1]` direction.
+
+The same field in mode 2, with gradient-colored contour lines and the default right legend:
+
+```bash
+python3 -c "
+import math
+n=50
+vals=[]
+for i in range(n):
+    y=3-6*i/(n-1)
+    for j in range(n):
+        x=-3+6*j/(n-1)
+        vals.append(math.exp(-(x*x+y*y)/2)+math.exp(-((x-1)**2+(y-1)**2)/2))
+print(f'{n} {n} $ '+' '.join(f'{v:.4g}' for v in vals))
+" | zsat draw -s 'e0:{m2d mode:contour, lines:[n:6, w:3, c: steelblue]}' -p 'p0:{size: 600x600}'
+```
+<img src="fig85.png" width="332" style="border: 2px solid grey;">
+
+Mode 1 prints one level value on each contour where the clock line (default `12u`, the vertical center line) crosses it, using opaque lines and no legend:
+
+```bash
+python3 -c "
+import math
+n=50
+vals=[]
+for i in range(n):
+    y=3-6*i/(n-1)
+    for j in range(n):
+        x=-3+6*j/(n-1)
+        vals.append(math.exp(-(x*x+y*y)/2)+math.exp(-((x-1)**2+(y-1)**2)/2))
+print(f'{n} {n} $ '+' '.join(f'{v:.4g}' for v in vals))
+" | zsat draw -s 'e0:{m2d mode:contour, lines:[n:6, w:3, c: steelblue, txt:[c:black, s:16]]}' -p 'p0:{size: 600x600}'
+```
+<img src="fig86.png" width="332" style="border: 2px solid grey;">
+
+The `o` clock line can be rotated and the `d` suffix picks the crossing away from that hour (here the 5 o'clock diagonal):
+
+```bash
+python3 -c "
+import math
+n=50
+vals=[]
+for i in range(n):
+    y=3-6*i/(n-1)
+    for j in range(n):
+        x=-3+6*j/(n-1)
+        vals.append(math.exp(-(x*x+y*y)/2)+math.exp(-((x-1)**2+(y-1)**2)/2))
+print(f'{n} {n} $ '+' '.join(f'{v:.4g}' for v in vals))
+" | zsat draw -s 'e0:{m2d mode:contour, lines:[n:5, w:2, c: black, txt:[c:black, s:16, o:5d]]}' -p 'p0:{size: 600x600}'
+```
+<img src="fig87.png" width="332" style="border: 2px solid grey;">
 
 ## Persistent styles
 

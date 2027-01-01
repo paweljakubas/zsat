@@ -2126,7 +2126,7 @@ test "zsat draw m2d style --help" {
     try testing.expect(std.mem.containsAtLeast(u8, result.stdout, 1, "s:N"));
     try testing.expect(std.mem.containsAtLeast(u8, result.stdout, 1, "opacity:N"));
     try testing.expect(std.mem.containsAtLeast(u8, result.stdout, 1, "mode:grid|contour"));
-    try testing.expect(std.mem.containsAtLeast(u8, result.stdout, 1, "lines:[n:N, c:COLOR, w:PIXELS, txt:[...]]"));
+    try testing.expect(std.mem.containsAtLeast(u8, result.stdout, 1, "lines:[n:N, c:COLOR, w:PIXELS, txt:[...], fill:none|on]"));
     try testing.expect(std.mem.containsAtLeast(u8, result.stdout, 1, "o:CLOCK"));
     // Matrix style help documents fill, cell border line, value text, legend, and defaults.
 }
@@ -2960,52 +2960,106 @@ fn darkInkBBox(png: *const LoadedPng, x0: u32, y0: u32, x1: u32, y1: u32) ?[4]u3
     return .{ min_x, min_y, max_x, max_y };
 }
 
-test "zsat draw m2d contour tangent and orthogonal labels" {
-    // 12t: vertical text beside the vertical contour at x = 300, 12o:
-    // horizontal text there (orthogonal to a vertical line).
+test "zsat draw m2d contour up and down clock labels" {
+    // A single peak in a 3x3 matrix makes one closed contour crossing the
+    // clock line twice. `u` labels the crossing near the clock number, `d`
+    // the one away from it, with just one value per contour level.
     const cases = [_]struct {
         file: []const u8,
-        style: []const u8,
-        stdin: []const u8,
+        clock: []const u8,
         region: [4]u32,
-        tall: bool,
-        multi: bool,
     }{
-        .{ .file = "m2d_tilt_12t.png", .style = "e0:{m2d mode:contour, lines:[n:1, c:red, w:2, txt:[c:black, s:16, o:12t]]}", .stdin = "2 2 $ 0 1 0 1", .region = .{ 300, 200, 340, 260 }, .tall = true, .multi = false },
-        .{ .file = "m2d_tilt_12o.png", .style = "e0:{m2d mode:contour, lines:[n:1, c:red, w:2, txt:[c:black, s:16, o:12o]]}", .stdin = "2 2 $ 0 1 0 1", .region = .{ 300, 200, 340, 260 }, .tall = false, .multi = false },
-        .{ .file = "m2d_tilt_3t.png", .style = "e0:{m2d mode:contour, lines:[n:3, c:red, w:2, txt:[c:black, s:16, o:3t]]}", .stdin = "2 2 $ 0 1 0 1", .region = .{ 288, 260, 312, 304 }, .tall = true, .multi = true },
-        .{ .file = "m2d_tilt_3o.png", .style = "e0:{m2d mode:contour, lines:[n:3, c:red, w:2, txt:[c:black, s:16, o:3o]]}", .stdin = "2 2 $ 0 1 0 1", .region = .{ 288, 260, 312, 304 }, .tall = false, .multi = true },
+        .{ .file = "m2d_side_12u.png", .clock = "o:12u", .region = .{ 300, 190, 340, 225 } },
+        .{ .file = "m2d_side_12d.png", .clock = "o:12d", .region = .{ 300, 375, 340, 410 } },
+        .{ .file = "m2d_side_3u.png", .clock = "o:3u", .region = .{ 375, 270, 415, 295 } },
+        .{ .file = "m2d_side_3d.png", .clock = "o:3d", .region = .{ 185, 270, 225, 295 } },
     };
+    defer for (cases) |c| std.Io.Dir.cwd().deleteFile(std.testing.io, c.file) catch {};
     for (cases) |c| {
-        defer std.Io.Dir.cwd().deleteFile(std.testing.io, c.file) catch {};
+        const style = try std.fmt.allocPrint(std.heap.page_allocator, "e0:{{m2d mode:contour, lines:[n:1, c:red, w:2, txt:[c:black, s:16, {s}]]}}", .{c.clock});
+        defer std.heap.page_allocator.free(style);
         var result = try cmdtest.run(std.testing.io, .{
-            .argv = &[_][]const u8{ zsat_path, "draw", "--out", c.file, "-s", c.style },
-            .stdin = c.stdin,
+            .argv = &[_][]const u8{ zsat_path, "draw", "--out", c.file, "-s", style },
+            .stdin = "3 3 $ 0 0 0 0 1 0 0 0 0",
         });
         defer result.deinit();
         try testing.expectEqual(@as(u8, 0), result.code);
         var png = try loadPngFile(c.file);
         defer png.deinit();
-        const bbox = darkInkBBox(&png, c.region[0], c.region[1], c.region[2], c.region[3]) orelse return error.TestExpectedEqual;
-        const w = bbox[2] - bbox[0];
-        const h = bbox[3] - bbox[1];
-        if (c.tall) {
-            try testing.expect(h > w);
-        } else {
-            try testing.expect(w > h);
-        }
-        if (c.multi) {
-            const left = darkInkBBox(&png, 210, 260, 250, 304).?;
-            const right = darkInkBBox(&png, 350, 260, 392, 304).?;
-            if (c.tall) {
-                try testing.expect(left[3] - left[1] > left[2] - left[0]);
-                try testing.expect(right[3] - right[1] > right[2] - right[0]);
-            } else {
-                try testing.expect(left[2] - left[0] > left[3] - left[1]);
-                try testing.expect(right[2] - right[0] > right[3] - right[1]);
-            }
-        }
+        try testing.expect(darkInkBBox(&png, c.region[0], c.region[1], c.region[2], c.region[3]) != null);
     }
+
+    // Only one label is drawn per contour: for the 12u case the opposite
+    // crossing near the bottom has no label.
+    var u_png = try loadPngFile("m2d_side_12u.png");
+    defer u_png.deinit();
+    try testing.expect(darkInkBBox(&u_png, 300, 375, 340, 410) == null);
+}
+
+test "zsat draw m2d contour default right legends and filled bands" {
+    const gradient_file = "m2d_default_gradient_legend.png";
+    const bands_file = "m2d_default_bands_legend.png";
+    const noleg_file = "m2d_default_noleg_legend.png";
+    defer for ([_][]const u8{ gradient_file, bands_file, noleg_file }) |f| std.Io.Dir.cwd().deleteFile(std.testing.io, f) catch {};
+
+    var grad = try cmdtest.run(std.testing.io, .{
+        .argv = &[_][]const u8{ zsat_path, "draw", "--out", gradient_file, "-s", "e0:{m2d mode:contour, lines:[n:3, c:red, w:2]}" },
+        .stdin = "2 2 $ 0 2 0 2",
+    });
+    defer grad.deinit();
+    try testing.expectEqual(@as(u8, 0), grad.code);
+
+    var bands = try cmdtest.run(std.testing.io, .{
+        .argv = &[_][]const u8{ zsat_path, "draw", "--out", bands_file, "-s", "e0:{m2d fill:[c:steelblue], mode:contour, lines:[n:3, w:2, fill:on]}" },
+        .stdin = "2 2 $ 0 2 0 2",
+    });
+    defer bands.deinit();
+    try testing.expectEqual(@as(u8, 0), bands.code);
+
+    var noleg = try cmdtest.run(std.testing.io, .{
+        .argv = &[_][]const u8{ zsat_path, "draw", "--out", noleg_file, "-s", "e0:{m2d fill:[c:steelblue], mode:contour, lines:[n:3, w:2, fill:on], legend:none}" },
+        .stdin = "2 2 $ 0 2 0 2",
+    });
+    defer noleg.deinit();
+    try testing.expectEqual(@as(u8, 0), noleg.code);
+
+    var grad_png = try loadPngFile(gradient_file);
+    defer grad_png.deinit();
+    var bands_png = try loadPngFile(bands_file);
+    defer bands_png.deinit();
+    var noleg_png = try loadPngFile(noleg_file);
+    defer noleg_png.deinit();
+    const white = zigimg.color.Rgba32{ .r = 255, .g = 255, .b = 255, .a = 255 };
+    const pink = zigimg.color.Rgba32{ .r = 255, .g = 128, .b = 128, .a = 255 };
+    const red = zigimg.color.Rgba32{ .r = 255, .g = 0, .b = 0, .a = 255 };
+    const steelblue = zigimg.color.Rgba32{ .r = 70, .g = 130, .b = 180, .a = 255 };
+    const mid_blue = zigimg.color.Rgba32{ .r = 133, .g = 172, .b = 205, .a = 255 };
+    const pale_blue = zigimg.color.Rgba32{ .r = 194, .g = 213, .b = 230, .a = 255 };
+
+    // Both modes get a right legend by default: gradient shows one box per
+    // level with the exact level values; bands shows one box per band.
+    try testing.expect(grad_png.img.width > 600);
+    try testing.expectEqual(white, grad_png.at(600, 260));
+    try testing.expectEqual(pink, grad_png.at(600, 300));
+    try testing.expectEqual(red, grad_png.at(600, 284));
+    try testing.expect(try pngRegionHasDarkInk(grad_png.raw, 618, 274, 650, 325));
+
+    try testing.expect(bands_png.img.width > 600);
+    try testing.expectEqual(white, bands_png.at(600, 260));
+    try testing.expectEqual(steelblue, bands_png.at(600, 276));
+    try testing.expectEqual(mid_blue, bands_png.at(600, 292));
+    try testing.expectEqual(pale_blue, bands_png.at(600, 308));
+    try testing.expect(try pngRegionHasDarkInk(bands_png.raw, 618, 258, 650, 325));
+
+    // Filled bands use the fill color while contour lines stay black.
+    try testing.expect(try pngRegionHasDarkInk(bands_png.raw, 298, 200, 303, 400));
+    try testing.expect(try pngRegionHasDarkInk(bands_png.raw, 368, 200, 373, 400));
+    try testing.expectEqual(steelblue, bands_png.at(450, 300));
+    try testing.expectEqual(white, bands_png.at(100, 300));
+
+    // legend:none still suppresses the default legend.
+    try testing.expectEqual(@as(usize, 600), noleg_png.img.width);
+    try testing.expectEqual(steelblue, noleg_png.at(450, 300));
 }
 
 test "zsat draw with poly2d style" {

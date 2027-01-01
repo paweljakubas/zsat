@@ -797,12 +797,22 @@ pub const m2d_help =
     \\
     \\CONTOUR:
     \\  `mode:contour` draws contour lines through cell values instead of shaded
-    \\  cells: `lines:[n:N, c:COLOR, w:PIXELS]` sets level count, color, and width.
-    \\  With `txt` in `lines`, level values are labeled where a virtual clock
-    \\  line through the plot center crosses each contour (default `o:12`,
-    \\  vertical center line); `o:Ht` rotates text tangent to the contour and
-    \\  `o:Ho` orthogonal to it. With `txt:none`, levels use the grid shade
-    \\  formula and `legend:[...]` shows one box per level with its exact value.
+    \\  cells: `lines:[n:N, c:COLOR, w:PIXELS]` sets level count (default 5),
+    \\  color (default black), and width (default 1). The `lines` attributes
+    \\  select one of three modes:
+    \\  1. `txt:[...]` -- one-color lines with one level value per contour
+    \\     placed where the clock line through the plot center crosses it
+    \\     (default `o:12u`, vertical center line near 12 o'clock). `o:CLOCKu`
+    \\     picks the crossing near the clock number, `o:CLOCKd` the one away
+    \\     from it. No legend.
+    \\  2. `txt:none` (default) -- lines shaded with the grid opacity gradient
+    \\     from transparent to full `c`, no values, and a right legend showing
+    \\     one box per level with its exact value.
+    \\  3. `fill:on` -- areas between levels shaded with `fill:[c:COLOR]`
+    \\     (default black), opaque contour lines in `c` (default black), and a
+    \\     right legend showing one box per band between levels.
+    \\  `legend:[...]` overrides the default right legend in modes 2 and 3;
+    \\  `legend:none` turns it off.
     \\
     \\Example:
     \\  printf '2 3 $ 0 1 2 3 4 5\n' | zsat draw -s 'e0:{m2d}' -p 'p0:{size: 600x600}'
@@ -813,7 +823,7 @@ pub const m2d_help =
 
 /// Help text for `zsat draw m2d style --help`
 pub const m2d_style_help =
-    \\Matrix2d style: `eN:{m2d [mode:grid|contour, line:[s:L, c:COLOR, o:OPACITY, e:CAP, j:JOIN, d:DASH], fill:[c:COLOR, n:SHADE-COUNT], txt:[c:COLOR, s:SIZE, o:OPACITY, f:FONT], lines:[n:N, c:COLOR, w:PIXELS, txt:[...]], legend:[dx:N, dy:N, o:DIR, min:V, max:V, txt:[...], line:[...], border:[...]]]}`
+    \\Matrix2d style: `eN:{m2d [mode:grid|contour, line:[s:L, c:COLOR, o:OPACITY, e:CAP, j:JOIN, d:DASH], fill:[c:COLOR, n:SHADE-COUNT], txt:[c:COLOR, s:SIZE, o:OPACITY, f:FONT], lines:[n:N, c:COLOR, w:PIXELS, txt:[...], fill:none|on], legend:[dx:N, dy:N, o:DIR, min:V, max:V, txt:[...], line:[...], border:[...]]]}`
     \\
     \\  mode:grid|contour -- how the matrix is drawn: grid shades the cells
     \\                         (default), contour draws contour lines through
@@ -831,25 +841,37 @@ pub const m2d_style_help =
     \\  txt:none            -- no cell value text (default)
     \\  lines:[...]         -- contour lines (mode:contour): n level count
     \\                         (default 5, minimum 1), c line color (default
-    \\                         black), w line width in pixels (default 1).
-    \\  lines txt           -- txt:[c:COLOR, s:SIZE, f:FONT, opacity:N, o:CLOCK]
-    \\                         default txt:none. With txt present, each level
-    \\                         value is printed where the virtual clock line
-    \\                         through the plot center crosses its contour
-    \\                         (default o:12, the vertical center line).
-    \\                         o takes a clock hour 1-12: 12/6 vertical,
-    \\                         3/9 horizontal, others diagonal through the
-    \\                         center. Suffix t rotates text tangent to the
-    \\                         contour at the crossing, suffix o orthogonal.
-    \\                         Opacity is set with opacity:N (not o).
-    \\                         With txt:none, levels use the grid shade
-    \\                         formula and legend:[...] shows one box per
-    \\                         level with its exact value.
+    \\                         black), w line width in pixels (default 1),
+    \\                         fill:none|on (default none). The attributes
+    \\                         select one of three modes: txt:[...] gives
+    \\                         one-color labeled lines (mode 1); txt:none with
+    \\                         fill:none gives gradient lines and a right
+    \\                         legend (mode 2, default); fill:on shades the
+    \\                         areas between levels with fill:[c:COLOR] and
+    \\                         draws opaque lines in c, plus a right legend
+    \\                         (mode 3).
+    \\  lines txt           -- txt:[c:COLOR, s:SIZE, f:FONT, opacity:N, o:CLOCKu|d]
+    \\                         default txt:none. With txt present, one value
+    \\                         per level is printed where the virtual clock
+    \\                         line through the plot center crosses its contour
+    \\                         (default o:12u). o takes a clock hour 1-12:
+    \\                         12/6 vertical, 3/9 horizontal, others diagonal
+    \\                         through the center. Suffix u picks the crossing
+    \\                         near the clock number, suffix d the one away
+    \\                         from it. Opacity is set with opacity:N (not o).
+    \\                         With txt present the legend is suppressed.
+    \\                         With txt:none and fill:on the areas use the
+    \\                         fill:[c:COLOR] shade ramp and the legend shows
+    \\                         one box per band; otherwise the lines use the
+    \\                         grid shade formula and the legend shows one box
+    \\                         per level with its exact value.
     \\  legend:[...]        -- color boxes showing bucket shades, drawn outside
     \\                         the matrix plot (matrix keeps pane size).
     \\                         dx/dy box size (default 20x16), o orientation
-    \\                         left|right|up|down (default right); the bucket
-    \\                         count is always fill n. min/max label the end
+    \\                         left|right|up|down (default right); the box count
+    \\                         is fill n in grid mode, the level count in
+    \\                         contour gradient mode, or one plus the level
+    \\                         count in contour fill mode. min/max label the end
     \\                         boxes (default matrix range). line:[s:N, ...]
     \\                         outlines each box (s thickness in pixels,
     \\                         default matrix line). border:[w:N, s:N, ...]
@@ -870,7 +892,9 @@ pub const m2d_style_help =
     \\                         o sets label side relative to the boxes:
     \\                         left|right for a left|right legend, up|down for
     \\                         an up|down legend (default: outer side).
-    \\  legend:none         -- no legend (default)
+    \\  legend:none         -- no legend (default in grid mode and contour
+    \\                         labels mode; contour gradient and fill modes
+    \\                         show a right legend by default)
     \\
     \\Defaults: fill color black, 2 shades, no cell border, txt:none, legend:none, mode:grid.
 ;
