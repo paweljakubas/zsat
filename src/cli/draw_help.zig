@@ -800,11 +800,12 @@ pub const m2d_help =
     \\  cells: `lines:[n:N, c:COLOR, w:PIXELS]` sets level count (default 5),
     \\  color (default black), and width (default 1). The `lines` attributes
     \\  select one of three modes:
-    \\  1. `txt:[...]` -- one-color lines with one level value per contour
-    \\     placed where the clock line through the plot center crosses it
-    \\     (default `o:12u`, vertical center line near 12 o'clock). `o:CLOCKu`
-    \\     picks the crossing near the clock number, `o:CLOCKd` the one away
-    \\     from it. No legend.
+\\  1. `txt:[...]` -- one-color lines with one level value per contour
+\\     placed where the clock line through the plot center crosses it
+\\     (default `o:12u`, vertical center line near 12 o'clock). `o:CLOCKu`
+\\     picks the crossing near the clock number, `o:CLOCKd` the one away
+\\     from it. `o:[CLOCKu, CLOCKd, ...]` cycles through a list of selectors
+\\     for successive level labels. No legend.
     \\  2. `txt:none` (default) -- lines shaded with the grid opacity gradient
     \\     from transparent to full `c`, no values, and a right legend showing
     \\     one box per level with its exact value.
@@ -850,16 +851,19 @@ pub const m2d_style_help =
     \\                         areas between levels with fill:[c:COLOR] and
     \\                         draws opaque lines in c, plus a right legend
     \\                         (mode 3).
-    \\  lines txt           -- txt:[c:COLOR, s:SIZE, f:FONT, opacity:N, o:CLOCKu|d]
-    \\                         default txt:none. With txt present, one value
-    \\                         per level is printed where the virtual clock
-    \\                         line through the plot center crosses its contour
-    \\                         (default o:12u). o takes a clock hour 1-12:
-    \\                         12/6 vertical, 3/9 horizontal, others diagonal
-    \\                         through the center. Suffix u picks the crossing
-    \\                         near the clock number, suffix d the one away
-    \\                         from it. Opacity is set with opacity:N (not o).
-    \\                         With txt present the legend is suppressed.
+\\  lines txt           -- txt:[c:COLOR, s:SIZE, f:FONT, opacity:N, o:CLOCKu|d]
+\\                         default txt:none. With txt present, one value
+\\                         per level is printed where the virtual clock
+\\                         line through the plot center crosses its contour
+\\                         (default o:12u). o takes a clock hour 1-12:
+\\                         12/6 vertical, 3/9 horizontal, others diagonal
+\\                         through the center. Suffix u picks the crossing
+\\                         near the clock number, suffix d the one away
+\\                         from it. o:[12u, 12d] (or any count >= 1) cycles
+\\                         through selectors for successive level labels;
+\\                         o:[12u] is the same as o:12u. Opacity is set with
+\\                         opacity:N (not o). With txt present the legend is
+\\                         suppressed.
     \\                         With txt:none and fill:on the areas use the
     \\                         fill:[c:COLOR] shade ramp and the legend shows
     \\                         one box per band; otherwise the lines use the

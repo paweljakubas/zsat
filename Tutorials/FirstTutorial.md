@@ -1192,6 +1192,40 @@ print(f'{n} {n} $ '+' '.join(f'{v:.4g}' for v in vals))
 ```
 <img src="fig87.png" width="332" style="border: 2px solid grey;">
 
+`o` can also be a bracketed list of clock selectors (`o:[CLOCK[u|d], ...]`, any count >= 1) cycled through the level labels in order, so consecutive contours can be labeled on alternating sides or directions. `o:[12u]` is the same as `o:12u`:
+
+```bash
+python3 -c "
+import math
+n=50
+vals=[]
+for i in range(n):
+    y=3-6*i/(n-1)
+    for j in range(n):
+        x=-3+6*j/(n-1)
+        vals.append(math.exp(-(x*x+y*y)/2)+math.exp(-((x-1)**2+(y-1)**2)/2))
+print(f'{n} {n} $ '+' '.join(f'{v:.4g}' for v in vals))
+" | zsat draw -s 'e0:{m2d mode:contour, lines:[n:6, w:2, c: black, txt:[c:black, s:16, o:[12u,12d]]]}' -p 'p0:{size: 600x600}'
+```
+<img src="fig88.png" width="332" style="border: 2px solid grey;">
+
+The list can mix different clock lines too: here successive levels alternate between the 5 o'clock diagonal (`5u`) and the vertical 12 o'clock line (`12u`), repeating the pair across all five levels:
+
+```bash
+python3 -c "
+import math
+n=50
+vals=[]
+for i in range(n):
+    y=3-6*i/(n-1)
+    for j in range(n):
+        x=-3+6*j/(n-1)
+        vals.append(math.exp(-(x*x+y*y)/2)+math.exp(-((x-1)**2+(y-1)**2)/2))
+print(f'{n} {n} $ '+' '.join(f'{v:.4g}' for v in vals))
+" |  zsat draw  -s 'e0:{m2d mode:contour, lines:[n:5, w:2, c: black, txt:[c:black, s:16, o:[5u,12u]]]}' -p 'p0:{size: 600x600}'
+```
+<img src="fig89.png" width="332" style="border: 2px solid grey;">
+
 ## Persistent styles
 
 When installing `zsat` for the first time one probably noticed that in te **$HOME/.config/** directory **zsat** directory along with **zsat.conf** file have been created.

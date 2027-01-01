@@ -2996,6 +2996,37 @@ test "zsat draw m2d contour up and down clock labels" {
     try testing.expect(darkInkBBox(&u_png, 300, 375, 340, 410) == null);
 }
 
+test "zsat draw m2d contour clock label list cycles across levels" {
+    const cases = [_]struct {
+        file: []const u8,
+        clock: []const u8,
+        n: u8,
+        expect_top: bool,
+        expect_bottom: bool,
+        expect_right: bool,
+    }{
+        .{ .file = "m2d_clock_list_2.png", .clock = "o:[12u, 12d]", .n = 2, .expect_top = true, .expect_bottom = true, .expect_right = false },
+        .{ .file = "m2d_clock_list_1.png", .clock = "o:[12u]", .n = 2, .expect_top = true, .expect_bottom = false, .expect_right = false },
+        .{ .file = "m2d_clock_list_3.png", .clock = "o:[12u, 12d, 3u]", .n = 3, .expect_top = true, .expect_bottom = true, .expect_right = true },
+    };
+    defer for (cases) |c| std.Io.Dir.cwd().deleteFile(std.testing.io, c.file) catch {};
+    for (cases) |c| {
+        const style = try std.fmt.allocPrint(std.heap.page_allocator, "e0:{{m2d mode:contour, lines:[n:{d}, c:red, w:2, txt:[c:black, s:16, {s}]]}}", .{ c.n, c.clock });
+        defer std.heap.page_allocator.free(style);
+        var result = try cmdtest.run(std.testing.io, .{
+            .argv = &[_][]const u8{ zsat_path, "draw", "--out", c.file, "-s", style },
+            .stdin = "3 3 $ 0 0 0 0 1 0 0 0 0",
+        });
+        defer result.deinit();
+        try testing.expectEqual(@as(u8, 0), result.code);
+        var png = try loadPngFile(c.file);
+        defer png.deinit();
+        try testing.expectEqual(c.expect_top, darkInkBBox(&png, 290, 165, 340, 250) != null);
+        try testing.expectEqual(c.expect_bottom, darkInkBBox(&png, 290, 350, 340, 440) != null);
+        try testing.expectEqual(c.expect_right, darkInkBBox(&png, 360, 265, 415, 295) != null);
+    }
+}
+
 test "zsat draw m2d contour default right legends and filled bands" {
     const gradient_file = "m2d_default_gradient_legend.png";
     const bands_file = "m2d_default_bands_legend.png";

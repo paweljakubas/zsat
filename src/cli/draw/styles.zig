@@ -214,19 +214,26 @@ pub const ContourLabelSide = enum {
     down,
 };
 
+/// One clock-line selector for a contour label: hour 1-12 plus which end of
+/// the line to label (`up` = near the clock number, `down` = opposite end).
+pub const ContourClock = struct {
+    hour: u8,
+    side: ContourLabelSide,
+};
+
+pub const defaultContourClocks = [_]ContourClock{.{ .hour = 12, .side = .up }};
+
 /// Level-value labels for `lines` in m2d contour mode. Off by default; a
 /// `txt:[...]` block turns them on, with the same attributes as cell `txt`.
-/// `o` picks the clock hour of the virtual line through the plot center
-/// (1-12, default 12); an optional `u`/`d` suffix selects the crossing near
-/// the clock number (`u`, default) or away from it (`d`).
+/// `o` picks one or more clock selectors (`CLOCK[u|d]` or `[CLOCK[u|d], ...]`),
+/// cycled through the level labels in order (default `12u`).
 pub const ContourTxt = struct {
     enabled: ?bool = null,
     color: ?common.ColorName = null,
     size: ?u16 = null,
     opacity: ?u8 = null,
     font: ?[]const u8 = null,
-    clock: ?u8 = null,
-    side: ContourLabelSide = .up,
+    clocks: ?[]const ContourClock = null,
 };
 
 /// Whether areas between contour lines are filled: `none` (default) draws
@@ -1971,29 +1978,58 @@ const ContourTxtAttrUnion = union(enum) {
     size: u16,
     opacity: u8,
     font: []const u8,
-    clock: struct { hour: u8, side: ContourLabelSide },
+    clocks: []const ContourClock,
 };
 
-const contourClockParserRaw = mecha.combine(.{
-    mecha.string("o").discard(),
-    common.skipWhitespace,
-    mecha.ascii.char(':').discard(),
-    common.skipWhitespace,
+const contourClockItemRaw = mecha.combine(.{
     mecha.int(u8, .{}),
     mecha.opt(mecha.oneOf(.{ mecha.ascii.char('u'), mecha.ascii.char('d') })),
 });
 
+const contourClockItemParser = contourClockItemRaw.convert(struct {
+    fn conv(_: std.mem.Allocator, res: @TypeOf(contourClockItemRaw).T) mecha.ConvertError!ContourClock {
+        const hour = res[0];
+        if (hour < 1 or hour > 12) return error.ConversionFailed;
+        const side: ContourLabelSide = if (res[1]) |suffix| switch (suffix) {
+            'u' => .up,
+            'd' => .down,
+            else => return error.ConversionFailed,
+        } else .up;
+        return ContourClock{ .hour = hour, .side = side };
+    }
+}.conv);
+
+const contourClockListParser = mecha.combine(.{
+    mecha.string("[").discard(),
+    common.skipWhitespace,
+    contourClockItemParser.many(.{
+        .collect = true,
+        .min = 1,
+        .separator = mecha.combine(.{ common.skipWhitespace, mecha.ascii.char(',').discard(), common.skipWhitespace }).discard(),
+    }),
+    common.skipWhitespace,
+    mecha.string("]").discard(),
+});
+
+const contourClocksParserRaw = mecha.combine(.{
+    mecha.string("o").discard(),
+    common.skipWhitespace,
+    mecha.ascii.char(':').discard(),
+    common.skipWhitespace,
+    mecha.oneOf(.{
+        contourClockListParser,
+        contourClockItemParser.convert(struct {
+            fn conv(allocator: std.mem.Allocator, c: ContourClock) mecha.ConvertError![]ContourClock {
+                return allocator.dupe(ContourClock, &.{c});
+            }
+        }.conv),
+    }),
+});
+
 const contourTxtAttrUnionParser = mecha.oneOf(.{
-    contourClockParserRaw.convert(struct {
-        fn conv(_: std.mem.Allocator, res: @TypeOf(contourClockParserRaw).T) mecha.ConvertError!ContourTxtAttrUnion {
-            const hour = res[0];
-            if (hour < 1 or hour > 12) return error.ConversionFailed;
-            const side: ContourLabelSide = if (res[1]) |suffix| switch (suffix) {
-                'u' => .up,
-                'd' => .down,
-                else => return error.ConversionFailed,
-            } else .up;
-            return ContourTxtAttrUnion{ .clock = .{ .hour = hour, .side = side } };
+    contourClocksParserRaw.convert(struct {
+        fn conv(_: std.mem.Allocator, res: @TypeOf(contourClocksParserRaw).T) mecha.ConvertError!ContourTxtAttrUnion {
+            return ContourTxtAttrUnion{ .clocks = res };
         }
     }.conv),
     txtColorParserRaw.convert(struct {
@@ -2025,10 +2061,7 @@ fn manyToContourTxt(arena: std.mem.Allocator, fields: []ContourTxtAttrUnion) mec
         .size => |v| res.size = v,
         .opacity => |v| res.opacity = v,
         .font => |v| res.font = v,
-        .clock => |v| {
-            res.clock = v.hour;
-            res.side = v.side;
-        },
+        .clocks => |v| res.clocks = v,
     };
     arena.free(fields);
     return res;
@@ -2210,8 +2243,7 @@ fn mergeContourTxt(dst: *?ContourTxt, src: ?ContourTxt) void {
             if (s.size) |v| d.size = v;
             if (s.opacity) |v| d.opacity = v;
             if (s.font) |v| d.font = v;
-            if (s.clock) |v| d.clock = v;
-            if (s.side != .up) d.side = s.side;
+            if (s.clocks) |v| d.clocks = v;
         } else {
             dst.* = s;
         }
@@ -3111,12 +3143,31 @@ fn serializeContourTxt(allocator: std.mem.Allocator, txt: ?ContourTxt, full: boo
     if (full or t.size != null) try fields.append(allocator, try std.fmt.allocPrint(allocator, "s:{}", .{size}));
     if (full or t.opacity != null) try fields.append(allocator, try std.fmt.allocPrint(allocator, "opacity:{}", .{opacity}));
     if (full or t.font != null) try fields.append(allocator, try std.fmt.allocPrint(allocator, "f:{s}", .{font}));
-    if (full or t.clock != null or t.side != .up) {
-        const suffix: []const u8 = switch (t.side) {
-            .up => "u",
-            .down => "d",
-        };
-        try fields.append(allocator, try std.fmt.allocPrint(allocator, "o:{}{s}", .{ t.clock orelse 12, suffix }));
+    if (full or t.clocks != null) {
+        const clocks = t.clocks orelse &defaultContourClocks;
+        if (clocks.len == 1) {
+            const suffix: []const u8 = switch (clocks[0].side) {
+                .up => "u",
+                .down => "d",
+            };
+            try fields.append(allocator, try std.fmt.allocPrint(allocator, "o:{}{s}", .{ clocks[0].hour, suffix }));
+        } else {
+            var parts: std.ArrayList([]const u8) = .empty;
+            defer {
+                for (parts.items) |p| allocator.free(p);
+                parts.deinit(allocator);
+            }
+            for (clocks) |c| {
+                const suffix: []const u8 = switch (c.side) {
+                    .up => "u",
+                    .down => "d",
+                };
+                try parts.append(allocator, try std.fmt.allocPrint(allocator, "{}{s}", .{ c.hour, suffix }));
+            }
+            const inner_clocks = try std.mem.join(allocator, ", ", parts.items);
+            defer allocator.free(inner_clocks);
+            try fields.append(allocator, try std.fmt.allocPrint(allocator, "o:[{s}]", .{inner_clocks}));
+        }
     }
     if (fields.items.len == 0) try fields.append(allocator, try allocator.dupe(u8, "c:black"));
     const inner = try std.mem.join(allocator, ", ", fields.items);
@@ -3732,6 +3783,8 @@ test "serializeStyleMinimal saves a style that reads back the same" {
         "e0:{m2d mode:contour, lines:[n:3, txt:[o:6, c:black, s:12]]}",
         "e0:{m2d mode:contour, lines:[txt:[o:6u]]}",
         "e0:{m2d mode:contour, lines:[txt:[o:3d]]}",
+        "e0:{m2d mode:contour, lines:[txt:[o:[12u]]]}",
+        "e0:{m2d mode:contour, lines:[txt:[o:[12u, 12d]]]}",
         "e0:{m2d mode:contour, lines:[n:3, c:red, w:2, fill:on]}",
     };
 
@@ -3906,25 +3959,34 @@ test "m2d contour txt clock and label side" {
 
     const r1 = try resolveStyles(a, (try stylesParser.parse(a, "e0:{m2d mode:contour, lines:[n:3, txt:[o:6]]}")).value.ok);
     const t1 = r1[0].styleValue.attributes.?.lines.?.txt.?;
-    try testing.expectEqual(@as(u8, 6), t1.clock.?);
-    try testing.expectEqual(ContourLabelSide.up, t1.side);
+    try testing.expectEqual(@as(usize, 1), t1.clocks.?.len);
+    try testing.expectEqual(ContourClock{ .hour = 6, .side = .up }, t1.clocks.?[0]);
 
     const r2 = try resolveStyles(a, (try stylesParser.parse(a, "e0:{m2d mode:contour, lines:[txt:[o:6u]]}")).value.ok);
-    try testing.expectEqual(ContourLabelSide.up, r2[0].styleValue.attributes.?.lines.?.txt.?.side);
+    try testing.expectEqual(ContourClock{ .hour = 6, .side = .up }, r2[0].styleValue.attributes.?.lines.?.txt.?.clocks.?[0]);
     const dbg2 = try serializeStyle(a, r2[0]);
     try testing.expect(std.mem.indexOf(u8, dbg2, "o:6u") != null);
     try testing.expectEqualStrings("e0:{m2d mode:contour, lines:[txt:[o:6u]]}", try serializeStyleMinimal(a, "e0", r2[0]));
 
     const r3 = try resolveStyles(a, (try stylesParser.parse(a, "e0:{m2d mode:contour, lines:[txt:[o:3d]]}")).value.ok);
-    try testing.expectEqual(@as(u8, 3), r3[0].styleValue.attributes.?.lines.?.txt.?.clock.?);
-    try testing.expectEqual(ContourLabelSide.down, r3[0].styleValue.attributes.?.lines.?.txt.?.side);
+    try testing.expectEqual(ContourClock{ .hour = 3, .side = .down }, r3[0].styleValue.attributes.?.lines.?.txt.?.clocks.?[0]);
     try testing.expectEqualStrings("e0:{m2d mode:contour, lines:[txt:[o:3d]]}", try serializeStyleMinimal(a, "e0", r3[0]));
 
     const r4 = try resolveStyles(a, (try stylesParser.parse(a, "e0:{m2d mode:contour, lines:[txt:[c:black, s:12, opacity:80]]}")).value.ok);
     try testing.expectEqual(@as(u8, 80), r4[0].styleValue.attributes.?.lines.?.txt.?.opacity.?);
-    try testing.expect(r4[0].styleValue.attributes.?.lines.?.txt.?.clock == null);
+    try testing.expect(r4[0].styleValue.attributes.?.lines.?.txt.?.clocks == null);
     const dbg4 = try serializeStyle(a, r4[0]);
     try testing.expect(std.mem.indexOf(u8, dbg4, "o:12u") != null);
+
+    const r5 = try resolveStyles(a, (try stylesParser.parse(a, "e0:{m2d mode:contour, lines:[txt:[o:[12u]]]}")).value.ok);
+    try testing.expectEqualSlices(ContourClock, &.{.{ .hour = 12, .side = .up }}, r5[0].styleValue.attributes.?.lines.?.txt.?.clocks.?);
+    try testing.expectEqualStrings("e0:{m2d mode:contour, lines:[txt:[o:12u]]}", try serializeStyleMinimal(a, "e0", r5[0]));
+
+    const r6 = try resolveStyles(a, (try stylesParser.parse(a, "e0:{m2d mode:contour, lines:[txt:[o:[12u, 12d, 3]]]}")).value.ok);
+    try testing.expectEqualSlices(ContourClock, &.{ .{ .hour = 12, .side = .up }, .{ .hour = 12, .side = .down }, .{ .hour = 3, .side = .up } }, r6[0].styleValue.attributes.?.lines.?.txt.?.clocks.?);
+    try testing.expectEqualStrings("e0:{m2d mode:contour, lines:[txt:[o:[12u, 12d, 3u]]]}", try serializeStyleMinimal(a, "e0", r6[0]));
+    const dbg6 = try serializeStyle(a, r6[0]);
+    try testing.expect(std.mem.indexOf(u8, dbg6, "o:[12u, 12d, 3u]") != null);
 
     const bad_cases = [_][]const u8{
         "e0:{m2d mode:contour, lines:[txt:[o:0]]}",
@@ -3932,6 +3994,11 @@ test "m2d contour txt clock and label side" {
         "e0:{m2d mode:contour, lines:[txt:[o:6x]]}",
         "e0:{m2d mode:contour, lines:[txt:[o:6t]]}",
         "e0:{m2d mode:contour, lines:[txt:[o:6o]]}",
+        "e0:{m2d mode:contour, lines:[txt:[o:[]]]}",
+        "e0:{m2d mode:contour, lines:[txt:[o:[12u, 0]]]}",
+        "e0:{m2d mode:contour, lines:[txt:[o:[13d]]]}",
+        "e0:{m2d mode:contour, lines:[txt:[o:[12u, 6x]]]}",
+        "e0:{m2d mode:contour, lines:[txt:[o:[12u]]]",
     };
     for (bad_cases) |bad| {
         const p = try stylesParser.parse(a, bad);

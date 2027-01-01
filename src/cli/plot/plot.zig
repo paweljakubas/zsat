@@ -824,8 +824,10 @@ fn drawMatrix2dContour(context: *z2d.Context, io: std.Io, metrics: *text_metrics
             try context.stroke();
         }
         if (mode == .labels and segments.len > 0) {
-            const clock = txt.?.clock orelse 12;
-            const angle = @as(f64, @floatFromInt(clock)) * std.math.pi / 6.0;
+            const default_clocks = [_]@TypeOf(txt.?.clocks.?[0]){.{ .hour = 12, .side = .up }};
+            const clocks = txt.?.clocks orelse &default_clocks;
+            const spec = clocks[level_idx % clocks.len];
+            const angle = @as(f64, @floatFromInt(spec.hour)) * std.math.pi / 6.0;
             const dir = contour.Point{ .x = @sin(angle), .y = @cos(angle) };
             const center = contour.Point{ .x = @as(f64, @floatFromInt(m.dim_col)) * 0.5, .y = @as(f64, @floatFromInt(m.dim_row)) * 0.5 };
             const crossings = try contour.clockCrossings(std.heap.page_allocator, segments, center, dir);
@@ -835,7 +837,7 @@ fn drawMatrix2dContour(context: *z2d.Context, io: std.Io, metrics: *text_metrics
                 var best_proj = (chosen.p.x - center.x) * dir.x + (chosen.p.y - center.y) * dir.y;
                 for (crossings[1..]) |c| {
                     const proj = (c.p.x - center.x) * dir.x + (c.p.y - center.y) * dir.y;
-                    const better = if (txt.?.side == .up) proj > best_proj else proj < best_proj;
+                    const better = if (spec.side == .up) proj > best_proj else proj < best_proj;
                     if (better) {
                         chosen = c;
                         best_proj = proj;
