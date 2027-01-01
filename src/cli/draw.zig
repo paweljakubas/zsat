@@ -784,7 +784,7 @@ pub fn register(init_opts: zli.InitOptions) !*zli.Command {
 
     const vec2d_cmd = try zli.Command.init(init_opts, .{
         .name = "vec2d",
-        .description = "2D vector data format and concepts",
+        .description = "2D vectors: input shape, coordinate systems, and concepts",
         .help = draw_help.vec2d_help,
     }, draw_help.printHelpExec);
 
@@ -806,7 +806,7 @@ pub fn register(init_opts: zli.InitOptions) !*zli.Command {
 
     const pt2d_cmd = try zli.Command.init(init_opts, .{
         .name = "pt2d",
-        .description = "2D point data format: input shape, markers, and style attributes",
+        .description = "2D points: input shape, markers, and style attributes",
         .help = draw_help.pt2d_help,
     }, draw_help.printHelpExec);
 
@@ -828,7 +828,7 @@ pub fn register(init_opts: zli.InitOptions) !*zli.Command {
 
     const poly2d_cmd = try zli.Command.init(init_opts, .{
         .name = "poly2d",
-        .description = "2D polygon data format: input shape, fill, outline, and vertex markers",
+        .description = "2D polygons: input shape, fill, outline, and vertex markers",
         .help = draw_help.poly2d_help,
     }, draw_help.printHelpExec);
 
@@ -850,13 +850,13 @@ pub fn register(init_opts: zli.InitOptions) !*zli.Command {
 
     const m2d_cmd = try zli.Command.init(init_opts, .{
         .name = "m2d",
-        .description = "Matrix2d grid: input shape, cell layout, and shade buckets",
+        .description = "Matrix2d grid and contour: input shape, cells, shades, and contour modes",
         .help = draw_help.m2d_help,
     }, draw_help.printHelpExec);
 
     const m2d_style_cmd = try zli.Command.init(init_opts, .{
         .name = "style",
-        .description = "Matrix2d fill color and shade count",
+        .description = "Matrix2d grid, contour, and legend style attributes",
         .help = draw_help.m2d_style_help,
     }, draw_help.printHelpExec);
 

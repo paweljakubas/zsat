@@ -776,7 +776,8 @@ pub const angle_help =
 
 /// Help text for `zsat draw m2d --help`
 pub const m2d_help =
-    \\Matrix2d grid: numeric matrix rendered over the whole plot surface.
+    \\Matrix2d renders a numeric matrix over the whole plot surface, either as
+    \\shaded grid cells (`mode:grid`, default) or as contour lines (`mode:contour`).
     \\
     \\INPUT:
     \\  dimRow dimCol $ num1 num2 ... numRow*Col
@@ -786,37 +787,32 @@ pub const m2d_help =
     \\  decimal or scientific floats are accepted, including negative values.
     \\  Entries fill the matrix row by row, from top to bottom.
     \\
-    \\The surface of m x n pixels is divided into dimRow by dimCol rectangles,
-    \\each m/dimRow by n/dimCol pixels, with an optional border line (off by default),
-    \\optional cell value text (off by default), and an optional legend.
+    \\GRID (mode:grid):
+    \\  The surface is divided into dimRow by dimCol rectangles, with an optional
+    \\  border line (off by default), optional cell value text (off by default),
+    \\  and an optional legend. The minimum and maximum values split the range
+    \\  into `fillNum` equal buckets; the lowest gets opacity 0, the highest
+    \\  full fill color, and intermediate buckets evenly spaced opacity.
     \\
-    \\SHADES:
-    \\  The minimum and maximum values split the range into `fillNum` equal
-    \\  buckets. The highest bucket gets full fill color, the lowest gets
-    \\  opacity 0, and intermediate buckets get evenly spaced opacity.
-    \\
-    \\CONTOUR:
-    \\  `mode:contour` draws contour lines through cell values instead of shaded
-    \\  cells: `lines:[n:N, c:COLOR, w:PIXELS]` sets level count (default 5),
+    \\CONTOUR (mode:contour):
+    \\  `lines:[n:N, c:COLOR, w:PIXELS]` sets the level count (default 5), line
     \\  color (default black), and width (default 1). The `lines` attributes
     \\  select one of three modes:
-\\  1. `txt:[...]` -- one-color lines with one level value per contour
-\\     placed where the clock line through the plot center crosses it
-\\     (default `o:12u`, vertical center line near 12 o'clock). `o:CLOCKu`
-\\     picks the crossing near the clock number, `o:CLOCKd` the one away
-\\     from it. `o:[CLOCKu, CLOCKd, ...]` cycles through a list of selectors
-\\     for successive level labels. No legend.
-    \\  2. `txt:none` (default) -- lines shaded with the grid opacity gradient
-    \\     from transparent to full `c`, no values, and a right legend showing
-    \\     one box per level with its exact value.
+    \\  1. `txt:[...]` -- opaque lines with one level value per contour where the
+    \\     clock line through the center crosses it (`o:12u` by default; `u`/`d`
+    \\     choose the near/far crossing, `o:[12u,12d,...]` cycles per level).
+    \\     No legend.
+    \\  2. `txt:none` (default) -- lines shaded from transparent to full `c`,
+    \\     with a right legend showing one box per level and its exact value.
     \\  3. `fill:on` -- areas between levels shaded with `fill:[c:COLOR]`
-    \\     (default black), opaque contour lines in `c` (default black), and a
-    \\     right legend showing one box per band between levels.
-    \\  `legend:[...]` overrides the default right legend in modes 2 and 3;
-    \\  `legend:none` turns it off.
+    \\     (default black) and opaque lines in `c`, with a right legend showing
+    \\     one box per band.
+    \\  Modes 2 and 3 show a right legend by default (`legend:[...]` customizes,
+    \\  `legend:none` suppresses it).
     \\
-    \\Example:
+    \\Examples:
     \\  printf '2 3 $ 0 1 2 3 4 5\n' | zsat draw -s 'e0:{m2d}' -p 'p0:{size: 600x600}'
+    \\  printf '2 3 $ 0 1 2 3 4 5\n' | zsat draw -s 'e0:{m2d mode:contour, lines:[n:3]}' -p 'p0:{size: 600x600}'
     \\
     \\See `zsat draw m2d style --help` for style attributes.
     \\Output transformations are not applied to matrix rows.
@@ -826,12 +822,12 @@ pub const m2d_help =
 pub const m2d_style_help =
     \\Matrix2d style: `eN:{m2d [mode:grid|contour, line:[s:L, c:COLOR, o:OPACITY, e:CAP, j:JOIN, d:DASH], fill:[c:COLOR, n:SHADE-COUNT], txt:[c:COLOR, s:SIZE, o:OPACITY, f:FONT], lines:[n:N, c:COLOR, w:PIXELS, txt:[...], fill:none|on], legend:[dx:N, dy:N, o:DIR, min:V, max:V, txt:[...], line:[...], border:[...]]]}`
     \\
-    \\  mode:grid|contour -- how the matrix is drawn: grid shades the cells
-    \\                         (default), contour draws contour lines through
-    \\                         the cell values (cell-center samples, four
-    \\                         triangles per cell with a mean center).
-    \\  fill:[c:COLOR, n:N] -- fill color (default black) and number of
-    \\                         buckets (default 2, minimum 2)
+    \\  mode:grid|contour -- grid shades the cells (default); contour draws
+    \\                         contour lines through cell-center samples
+    \\                         (four triangles per cell with a mean center).
+    \\  fill:[c:COLOR, n:N] -- grid fill color (default black) and bucket count
+    \\                         (default 2, minimum 2); also the band color in
+    \\                         contour fill mode
     \\  line:[...]          -- border line around every cell, with the same
     \\                         attributes as poly2d `line`, plus s:N (or
     \\                         size:N) for thickness in pixels
@@ -851,24 +847,19 @@ pub const m2d_style_help =
     \\                         areas between levels with fill:[c:COLOR] and
     \\                         draws opaque lines in c, plus a right legend
     \\                         (mode 3).
-\\  lines txt           -- txt:[c:COLOR, s:SIZE, f:FONT, opacity:N, o:CLOCKu|d]
-\\                         default txt:none. With txt present, one value
-\\                         per level is printed where the virtual clock
-\\                         line through the plot center crosses its contour
-\\                         (default o:12u). o takes a clock hour 1-12:
-\\                         12/6 vertical, 3/9 horizontal, others diagonal
-\\                         through the center. Suffix u picks the crossing
-\\                         near the clock number, suffix d the one away
-\\                         from it. o:[12u, 12d] (or any count >= 1) cycles
-\\                         through selectors for successive level labels;
-\\                         o:[12u] is the same as o:12u. Opacity is set with
-\\                         opacity:N (not o). With txt present the legend is
-\\                         suppressed.
-    \\                         With txt:none and fill:on the areas use the
-    \\                         fill:[c:COLOR] shade ramp and the legend shows
-    \\                         one box per band; otherwise the lines use the
-    \\                         grid shade formula and the legend shows one box
-    \\                         per level with its exact value.
+    \\  lines txt           -- txt:[c:COLOR, s:SIZE, f:FONT, opacity:N, o:CLOCKu|d]
+    \\                         default txt:none. With txt present, one value
+    \\                         per level is printed where the virtual clock
+    \\                         line through the plot center crosses its contour
+    \\                         (default o:12u). o takes a clock hour 1-12:
+    \\                         12/6 vertical, 3/9 horizontal, others diagonal
+    \\                         through the center. Suffix u picks the crossing
+    \\                         near the clock number, suffix d the one away
+    \\                         from it. o:[12u, 12d] (or any count >= 1) cycles
+    \\                         through selectors for successive level labels;
+    \\                         o:[12u] is the same as o:12u. Opacity is set with
+    \\                         opacity:N (not o). With txt present the legend is
+    \\                         suppressed.
     \\  legend:[...]        -- color boxes showing bucket shades, drawn outside
     \\                         the matrix plot (matrix keeps pane size).
     \\                         dx/dy box size (default 20x16), o orientation
@@ -886,21 +877,19 @@ pub const m2d_style_help =
     \\                         is the gap between the frame and its contents
     \\                         in pixels (default 4).
     \\  legend txt          -- txt:[c:COLOR, s:SIZE, f:FONT, o:LOC, opacity:N]
-    \\                         prints bucket values inside the legend border
-    \\                         frame when enabled, also when matrix txt is on.
-    \\                         When every bucket holds at most one distinct
-    \\                         matrix value, one value is printed in the middle
-    \\                         of each bucket (n values from min to max).
-    \\                         Otherwise the n+1 bucket boundaries are labeled
-    \\                         (min at bottom/left, max at top/right).
-    \\                         o sets label side relative to the boxes:
+    \\                         prints values next to the boxes (on by default
+    \\                         in contour gradient/fill modes). Grid mode labels
+    \\                         at most one value per bucket with n values, or
+    \\                         n+1 boundaries otherwise; contour labels the
+    \\                         level values (plus the range minimum for filled
+    \\                         bands). o sets label side relative to the boxes:
     \\                         left|right for a left|right legend, up|down for
     \\                         an up|down legend (default: outer side).
     \\  legend:none         -- no legend (default in grid mode and contour
     \\                         labels mode; contour gradient and fill modes
     \\                         show a right legend by default)
     \\
-    \\Defaults: fill color black, 2 shades, no cell border, txt:none, legend:none, mode:grid.
+    \\Defaults: mode:grid, fill color black, 2 shades, no cell border, txt:none, legend:none; contour lines n:5, c:black, w:1, fill:none, txt:none.
 ;
 
 /// Help text for `zsat draw objects --help`
@@ -909,25 +898,25 @@ pub const objects_help =
     \\Use the commands below to explore each topic in detail.
     \\
     \\  zsat draw vec2d --help
-    \\       2D vector data format, input shapes, coordinate systems
+    \\       2D vectors: input shape, coordinate systems, and concepts
     \\  zsat draw vec2d style --help
     \\       Style attributes: coordinate system, orientation, steps, line properties
     \\  zsat draw vec2d output --help
     \\       Output transformations: anchor, rotate, scale, mirror, center
     \\  zsat draw pt2d --help
-    \\       Point input format, markers, and style attributes
+    \\       2D points: input shape, markers, and style attributes
     \\  zsat draw pt2d style --help
     \\       Point style attributes: shape, size, color, opacity
     \\  zsat draw poly2d --help
-    \\       Polygon input format, rings, and coordinate systems
+    \\       2D polygons: input shape, fill, outline, and vertex markers
     \\  zsat draw poly2d style --help
     \\       Polygon fill, outline, vertex markers, orientation, and steps
     \\  zsat draw poly2d output --help
     \\       Polygon transformations: anchor, shift, rotate, mirror, project, center
     \\  zsat draw m2d --help
-    \\       Matrix2d input format, grid cells, and shade buckets
+    \\       Matrix2d grid and contour: input shape, cells, shades, and contour modes
     \\  zsat draw m2d style --help
-    \\       Matrix2d fill color and shade count
+    \\       Matrix2d grid, contour, and legend style attributes
     \\  zsat draw point --help
     \\       How to define points: explicit coordinates or references
     \\  zsat draw line --help
